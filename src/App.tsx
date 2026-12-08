@@ -18,13 +18,8 @@ import { PhysicalFormPage } from './modules/physical/PhysicalFormPage';
 import { ExamsPage } from './modules/exams/ExamsPage';
 import { ExamFormPage } from './modules/exams/ExamFormPage';
 import { TimelinePage } from './modules/timeline/TimelinePage';
-
-const PlaceholderPage: React.FC<{ title: string }> = ({ title }) => (
-  <div className="rounded-card bg-white p-6 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-    <h1 className="text-lg font-semibold text-slate-800 dark:text-slate-100">{title}</h1>
-    <p className="mt-2 text-sm text-slate-500">Módulo em construção na etapa final.</p>
-  </div>
-);
+import { SettingsPage } from './modules/settings/SettingsPage';
+import { ConsultationSummaryPage } from './modules/settings/ConsultationSummaryPage';
 
 export default function App() {
   return (
@@ -55,7 +50,11 @@ export default function App() {
             <Route path="/exames" element={<ExamsPage />} />
             <Route path="/exames/novo" element={<ExamFormPage />} />
             <Route path="/exames/editar/:id" element={<ExamFormPage />} />
-            <Route path="/configuracoes" element={<PlaceholderPage title="Configurações e Backup" />} />
+            <Route path="/configuracoes" element={<SettingsPage />} />
+            <Route
+              path="/configuracoes/resumo-consulta"
+              element={<ConsultationSummaryPage />}
+            />
           </Route>
         </Routes>
       </BrowserRouter>

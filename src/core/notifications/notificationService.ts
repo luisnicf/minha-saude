@@ -104,4 +104,70 @@ export const notificationService = {
       ],
     });
   },
+
+  async scheduleDailyCheckIn(
+    type: 'mood' | 'sleep',
+    enabled: boolean,
+    timeStr: string
+  ): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    const notifId = hashToNotificationId(`daily-checkin-${type}`);
+
+    try {
+      await LocalNotifications.cancel({ notifications: [{ id: notifId }] });
+    } catch {
+      // ignora se ainda não existia
+    }
+
+    if (!enabled) return;
+    const granted = await this.requestPermissions();
+    if (!granted) return;
+
+    const [hourStr, minuteStr] = timeStr.split(':');
+    const hour = Number(hourStr);
+    const minute = Number(minuteStr);
+    if (Number.isNaN(hour) || Number.isNaN(minute)) return;
+
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: notifId,
+          title:
+            type === 'mood'
+              ? 'Como você está hoje?'
+              : 'Registro de sono',
+          body:
+            type === 'mood'
+              ? 'Reserve um minuto para registrar seu humor no Minha Saúde.'
+              : 'Registre como foi sua noite de sono e descanso.',
+          schedule: {
+            on: { hour, minute },
+            repeats: true,
+            allowWhileIdle: true,
+          },
+        },
+      ],
+    });
+  },
+
+  async sendTestNotification(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return false;
+    const granted = await this.requestPermissions();
+    if (!granted) return false;
+
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: hashToNotificationId(`test-${Date.now()}`),
+          title: 'Minha Saúde • Notificação ativa',
+          body: 'Os lembretes locais estão configurados corretamente neste aparelho.',
+          schedule: {
+            at: new Date(Date.now() + 2000),
+            allowWhileIdle: true,
+          },
+        },
+      ],
+    });
+    return true;
+  },
 };
