@@ -1,0 +1,107 @@
+import { Capacitor } from '@capacitor/core';
+import { LocalNotifications } from '@capacitor/local-notifications';
+
+function hashToNotificationId(key: string): number {
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) | 0;
+  }
+  const positive = Math.abs(hash);
+  return positive === 0 ? 1 : (positive % 2000000000) + 1;
+}
+
+export const notificationService = {
+  async requestPermissions(): Promise<boolean> {
+    if (!Capacitor.isNativePlatform()) return true;
+    try {
+      const current = await LocalNotifications.checkPermissions();
+      if (current.display === 'granted') return true;
+      const requested = await LocalNotifications.requestPermissions();
+      return requested.display === 'granted';
+    } catch (error) {
+      console.error('Erro ao solicitar permissão de notificação:', error);
+      return false;
+    }
+  },
+
+  async scheduleMedicationReminders(med: {
+    id: string;
+    name: string;
+    dosage: string;
+    schedules: string[];
+    is_active: boolean;
+  }): Promise<void> {
+    await this.cancelMedicationReminders(med.id);
+
+    if (!med.is_active || med.schedules.length === 0) return;
+    if (!Capacitor.isNativePlatform()) return;
+
+    const granted = await this.requestPermissions();
+    if (!granted) return;
+
+    const notifications = med.schedules
+      .map((timeStr, index) => {
+        const [hourStr, minuteStr] = timeStr.split(':');
+        const hour = Number(hourStr);
+        const minute = Number(minuteStr);
+        if (Number.isNaN(hour) || Number.isNaN(minute)) return null;
+
+        return {
+          id: hashToNotificationId(`med-${med.id}-${index}`),
+          title: `Hora do medicamento: ${med.name}`,
+          body: `Dose programada: ${med.dosage} (${timeStr})`,
+          schedule: {
+            on: { hour, minute },
+            repeats: true,
+            allowWhileIdle: true,
+          },
+          extra: {
+            type: 'medication',
+            medicationId: med.id,
+            time: timeStr,
+          },
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+
+    if (notifications.length > 0) {
+      await LocalNotifications.schedule({ notifications });
+    }
+  },
+
+  async cancelMedicationReminders(medicationId: string): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    try {
+      const ids = Array.from({ length: 12 }, (_, idx) => ({
+        id: hashToNotificationId(`med-${medicationId}-${idx}`),
+      }));
+      await LocalNotifications.cancel({ notifications: ids });
+    } catch (error) {
+      console.error('Erro ao cancelar lembretes de medicamento:', error);
+    }
+  },
+
+  async snoozeMedicationReminder(
+    med: { id: string; name: string; dosage: string },
+    minutes = 15
+  ): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    const granted = await this.requestPermissions();
+    if (!granted) return;
+
+    const triggerAt = new Date(Date.now() + minutes * 60 * 1000);
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: hashToNotificationId(`med-snooze-${med.id}-${Date.now()}`),
+          title: `Lembrete adiado: ${med.name}`,
+          body: `Hora de tomar ${med.dosage}`,
+          schedule: {
+            at: triggerAt,
+            allowWhileIdle: true,
+          },
+        },
+      ],
+    });
+  },
+};

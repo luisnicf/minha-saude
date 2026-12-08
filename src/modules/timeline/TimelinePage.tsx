@@ -7,6 +7,7 @@ import {
   Smile,
   Moon,
   BookOpen,
+  Pill,
   Clock,
   ChevronRight,
   X,
@@ -17,8 +18,14 @@ import { getMoodMeta } from '../mood/types';
 import { sleepRepository } from '../sleep/repository';
 import { formatDuration } from '../sleep/types';
 import { journalRepository } from '../journal/repository';
+import { medicationsRepository } from '../medications/repository';
 
-export type TimelineCategory = 'consulta' | 'humor' | 'sono' | 'diario';
+export type TimelineCategory =
+  | 'consulta'
+  | 'humor'
+  | 'sono'
+  | 'medicamento'
+  | 'diario';
 
 export interface TimelineItem {
   id: string;
@@ -52,6 +59,11 @@ const CATEGORY_META: Record<
     icon: Moon,
     badgeClass: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200',
   },
+  medicamento: {
+    label: 'Medicamento',
+    icon: Pill,
+    badgeClass: 'bg-sage-50 text-sage-600 dark:bg-sage-600/20 dark:text-sage-100',
+  },
   diario: {
     label: 'Diário',
     icon: BookOpen,
@@ -67,11 +79,12 @@ export const TimelinePage: React.FC = () => {
 
   useEffect(() => {
     async function loadTimeline() {
-      const [appointments, moods, sleeps, journals] = await Promise.all([
+      const [appointments, moods, sleeps, journals, medLogs] = await Promise.all([
         appointmentsRepository.listAppointments(),
         moodRepository.listEntries(),
         sleepRepository.listEntries(),
         journalRepository.listEntries(),
+        medicationsRepository.listLogs(100),
       ]);
 
       const merged: TimelineItem[] = [
@@ -79,7 +92,8 @@ export const TimelinePage: React.FC = () => {
           id: `app-${a.id}`,
           category: 'consulta' as const,
           title: a.title,
-          subtitle: [a.doctor_name, a.location_name].filter(Boolean).join(' • ') || 'Agenda médica',
+          subtitle:
+            [a.doctor_name, a.location_name].filter(Boolean).join(' • ') || 'Agenda médica',
           timestamp: a.date_time,
           path: `/agenda/editar/${a.id}`,
         })),
@@ -98,6 +112,14 @@ export const TimelinePage: React.FC = () => {
           subtitle: `Qualidade ${s.quality}/5${s.wake_feeling ? ` • ${s.wake_feeling}` : ''}`,
           timestamp: s.sleep_end,
           path: `/sono/editar/${s.id}`,
+        })),
+        ...medLogs.map((l) => ({
+          id: `med-${l.id}`,
+          category: 'medicamento' as const,
+          title: l.medication_name ?? 'Medicamento',
+          subtitle: `${l.medication_dosage ?? ''} • Status: ${l.status}`,
+          timestamp: l.taken_at || l.scheduled_for,
+          path: '/medicamentos',
         })),
         ...journals.map((j) => ({
           id: `journal-${j.id}`,
@@ -146,6 +168,7 @@ export const TimelinePage: React.FC = () => {
         {[
           { key: 'todas', label: 'Todos' },
           { key: 'consulta', label: 'Consultas' },
+          { key: 'medicamento', label: 'Medicamentos' },
           { key: 'humor', label: 'Humor' },
           { key: 'sono', label: 'Sono' },
           { key: 'diario', label: 'Diário' },
@@ -207,7 +230,7 @@ export const TimelinePage: React.FC = () => {
             Nenhum acontecimento encontrado
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Seus registros de consultas, humor, sono e diário aparecerão reunidos aqui.
+            Seus registros de consultas, medicamentos, humor, sono e diário aparecerão reunidos aqui.
           </p>
         </div>
       ) : (

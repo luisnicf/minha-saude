@@ -11,6 +11,8 @@ import { SleepPage } from './modules/sleep/SleepPage';
 import { SleepFormPage } from './modules/sleep/SleepFormPage';
 import { JournalPage } from './modules/journal/JournalPage';
 import { JournalFormPage } from './modules/journal/JournalFormPage';
+import { MedicationsPage } from './modules/medications/MedicationsPage';
+import { MedicationFormPage } from './modules/medications/MedicationFormPage';
 import { TimelinePage } from './modules/timeline/TimelinePage';
 
 const PlaceholderPage: React.FC<{ title: string }> = ({ title }) => (
@@ -40,7 +42,9 @@ export default function App() {
             <Route path="/diario" element={<JournalPage />} />
             <Route path="/diario/novo" element={<JournalFormPage />} />
             <Route path="/diario/editar/:id" element={<JournalFormPage />} />
-            <Route path="/medicamentos/*" element={<PlaceholderPage title="Medicamentos" />} />
+            <Route path="/medicamentos" element={<MedicationsPage />} />
+            <Route path="/medicamentos/novo" element={<MedicationFormPage />} />
+            <Route path="/medicamentos/editar/:id" element={<MedicationFormPage />} />
             <Route path="/saude-fisica/*" element={<PlaceholderPage title="Saúde Física" />} />
             <Route path="/exames/*" element={<PlaceholderPage title="Exames e Documentos" />} />
             <Route path="/configuracoes" element={<PlaceholderPage title="Configurações e Backup" />} />

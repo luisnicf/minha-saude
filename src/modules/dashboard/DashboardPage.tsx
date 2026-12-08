@@ -16,6 +16,7 @@ import {
   MapPin,
   Stethoscope,
   ChevronRight,
+  Check,
 } from 'lucide-react';
 import { useTheme } from '../../shared/theme/ThemeProvider';
 import { appointmentsRepository } from '../appointments/repository';
@@ -25,6 +26,8 @@ import { getMoodMeta, type MoodEntry } from '../mood/types';
 import { sleepRepository } from '../sleep/repository';
 import { formatDuration, type SleepEntry } from '../sleep/types';
 import { journalRepository } from '../journal/repository';
+import { medicationsRepository } from '../medications/repository';
+import type { TodayDoseItem } from '../medications/types';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -56,55 +59,76 @@ export const DashboardPage: React.FC = () => {
     useState<AppointmentWithDetails | null>(null);
   const [latestMood, setLatestMood] = useState<MoodEntry | null>(null);
   const [latestSleep, setLatestSleep] = useState<SleepEntry | null>(null);
+  const [todayDoses, setTodayDoses] = useState<TodayDoseItem[]>([]);
   const [recentRecords, setRecentRecords] = useState<RecentRecord[]>([]);
 
   const todayLabel = format(new Date(), "EEEE, d 'de' MMMM", { locale: ptBR });
 
-  useEffect(() => {
-    async function loadDashboard() {
-      const [nextApp, mood, sleep, moods, sleeps, journals] = await Promise.all([
+  const loadDashboard = async () => {
+    const [nextApp, mood, sleep, moods, sleeps, journals, doses, medLogs] =
+      await Promise.all([
         appointmentsRepository.getNextAppointment().catch(() => null),
         moodRepository.getLatestEntry().catch(() => null),
         sleepRepository.getLatestEntry().catch(() => null),
         moodRepository.listEntries().catch(() => []),
         sleepRepository.listEntries().catch(() => []),
         journalRepository.listEntries().catch(() => []),
+        medicationsRepository.getTodayDoses().catch(() => []),
+        medicationsRepository.listLogs(4).catch(() => []),
       ]);
 
-      setNextAppointment(nextApp);
-      setLatestMood(mood);
-      setLatestSleep(sleep);
+    setNextAppointment(nextApp);
+    setLatestMood(mood);
+    setLatestSleep(sleep);
+    setTodayDoses(doses);
 
-      const combined: RecentRecord[] = [
-        ...moods.slice(0, 3).map((m) => ({
-          id: `m-${m.id}`,
-          label: 'Humor',
-          title: `${getMoodMeta(m.mood).label} • Energia ${m.energy}/5`,
-          timestamp: m.recorded_at,
-          path: `/humor/editar/${m.id}`,
-        })),
-        ...sleeps.slice(0, 3).map((s) => ({
-          id: `s-${s.id}`,
-          label: 'Sono',
-          title: `${formatDuration(s.duration_minutes)} • Qualidade ${s.quality}/5`,
-          timestamp: s.sleep_end,
-          path: `/sono/editar/${s.id}`,
-        })),
-        ...journals.slice(0, 3).map((j) => ({
-          id: `j-${j.id}`,
-          label: 'Diário',
-          title: j.title,
-          timestamp: j.recorded_at,
-          path: `/diario/editar/${j.id}`,
-        })),
-      ];
+    const combined: RecentRecord[] = [
+      ...moods.slice(0, 3).map((m) => ({
+        id: `m-${m.id}`,
+        label: 'Humor',
+        title: `${getMoodMeta(m.mood).label} • Energia ${m.energy}/5`,
+        timestamp: m.recorded_at,
+        path: `/humor/editar/${m.id}`,
+      })),
+      ...sleeps.slice(0, 3).map((s) => ({
+        id: `s-${s.id}`,
+        label: 'Sono',
+        title: `${formatDuration(s.duration_minutes)} • Qualidade ${s.quality}/5`,
+        timestamp: s.sleep_end,
+        path: `/sono/editar/${s.id}`,
+      })),
+      ...journals.slice(0, 3).map((j) => ({
+        id: `j-${j.id}`,
+        label: 'Diário',
+        title: j.title,
+        timestamp: j.recorded_at,
+        path: `/diario/editar/${j.id}`,
+      })),
+      ...medLogs.slice(0, 3).map((l) => ({
+        id: `med-${l.id}`,
+        label: 'Medicamento',
+        title: `${l.medication_name ?? 'Dose'} (${l.status})`,
+        timestamp: l.taken_at || l.scheduled_for,
+        path: '/medicamentos',
+      })),
+    ];
 
-      combined.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
-      setRecentRecords(combined.slice(0, 4));
-    }
+    combined.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    setRecentRecords(combined.slice(0, 4));
+  };
 
+  useEffect(() => {
     loadDashboard();
   }, []);
+
+  const handleQuickTakeDose = async (dose: TodayDoseItem) => {
+    await medicationsRepository.logDose({
+      medication: dose.medication,
+      scheduled_for: dose.scheduledForIso,
+      status: 'tomado',
+    });
+    loadDashboard();
+  };
 
   const moodMeta = latestMood ? getMoodMeta(latestMood.mood) : null;
 
@@ -242,7 +266,7 @@ export const DashboardPage: React.FC = () => {
         </Link>
       </div>
 
-      {/* Medicamentos Programados */}
+      {/* Medicamentos Programados Hoje */}
       <section className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
@@ -255,9 +279,52 @@ export const DashboardPage: React.FC = () => {
             Ver todos
           </Link>
         </div>
-        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-          Nenhum medicamento programado para hoje.
-        </p>
+
+        {todayDoses.length === 0 ? (
+          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+            Nenhum medicamento programado para hoje.
+          </p>
+        ) : (
+          <div className="mt-3 space-y-2">
+            {todayDoses.slice(0, 4).map((dose) => {
+              const isTaken = dose.log?.status === 'tomado';
+              return (
+                <div
+                  key={dose.slotKey}
+                  className="flex items-center justify-between rounded-2xl bg-slate-50 px-3 py-2.5 dark:bg-slate-950"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="rounded-lg bg-petrol-50 px-2 py-1 text-xs font-bold text-petrol-700 dark:bg-petrol-900/50 dark:text-petrol-100">
+                      {dose.time}
+                    </span>
+                    <div>
+                      <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        {dose.medication.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        {dose.medication.dosage}
+                      </p>
+                    </div>
+                  </div>
+
+                  {isTaken ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-sage-50 px-2.5 py-1 text-[11px] font-semibold text-sage-600 dark:bg-sage-600/20 dark:text-sage-100">
+                      <Check className="h-3 w-3" /> Tomado
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickTakeDose(dose)}
+                      className="rounded-xl bg-petrol-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-petrol-800 active:scale-95"
+                    >
+                      Tomar
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Atalhos para Módulos */}
