@@ -8,6 +8,8 @@ import {
   Moon,
   BookOpen,
   Pill,
+  Activity,
+  FileText,
   Clock,
   ChevronRight,
   X,
@@ -19,12 +21,17 @@ import { sleepRepository } from '../sleep/repository';
 import { formatDuration } from '../sleep/types';
 import { journalRepository } from '../journal/repository';
 import { medicationsRepository } from '../medications/repository';
+import { physicalRepository } from '../physical/repository';
+import { examsRepository } from '../exams/repository';
+import { EXAM_STATUS_META } from '../exams/types';
 
 export type TimelineCategory =
   | 'consulta'
   | 'humor'
   | 'sono'
   | 'medicamento'
+  | 'saude_fisica'
+  | 'exame'
   | 'diario';
 
 export interface TimelineItem {
@@ -64,6 +71,16 @@ const CATEGORY_META: Record<
     icon: Pill,
     badgeClass: 'bg-sage-50 text-sage-600 dark:bg-sage-600/20 dark:text-sage-100',
   },
+  saude_fisica: {
+    label: 'Saúde Física',
+    icon: Activity,
+    badgeClass: 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-200',
+  },
+  exame: {
+    label: 'Exame',
+    icon: FileText,
+    badgeClass: 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-200',
+  },
   diario: {
     label: 'Diário',
     icon: BookOpen,
@@ -79,12 +96,26 @@ export const TimelinePage: React.FC = () => {
 
   useEffect(() => {
     async function loadTimeline() {
-      const [appointments, moods, sleeps, journals, medLogs] = await Promise.all([
+      const [
+        appointments,
+        moods,
+        sleeps,
+        journals,
+        medLogs,
+        weights,
+        bps,
+        hrs,
+        exams,
+      ] = await Promise.all([
         appointmentsRepository.listAppointments(),
         moodRepository.listEntries(),
         sleepRepository.listEntries(),
         journalRepository.listEntries(),
         medicationsRepository.listLogs(100),
+        physicalRepository.listWeights(),
+        physicalRepository.listBloodPressures(),
+        physicalRepository.listHeartRates(),
+        examsRepository.listExams(),
       ]);
 
       const merged: TimelineItem[] = [
@@ -121,6 +152,44 @@ export const TimelinePage: React.FC = () => {
           timestamp: l.taken_at || l.scheduled_for,
           path: '/medicamentos',
         })),
+        ...weights.map((w) => ({
+          id: `w-${w.id}`,
+          category: 'saude_fisica' as const,
+          title: `Peso: ${w.weight_kg} kg`,
+          subtitle: w.waist_cm ? `Cintura ${w.waist_cm} cm` : 'Medição corporal',
+          timestamp: w.recorded_at,
+          path: `/saude-fisica/editar/peso/${w.id}`,
+        })),
+        ...bps.map((bp) => ({
+          id: `bp-${bp.id}`,
+          category: 'saude_fisica' as const,
+          title: `Pressão: ${bp.systolic} × ${bp.diastolic} mmHg`,
+          subtitle: bp.notes || 'Aferição arterial',
+          timestamp: bp.recorded_at,
+          path: `/saude-fisica/editar/pressao/${bp.id}`,
+        })),
+        ...hrs.map((hr) => ({
+          id: `hr-${hr.id}`,
+          category: 'saude_fisica' as const,
+          title: `Frequência cardíaca: ${hr.bpm} bpm`,
+          subtitle: hr.notes || 'Batimentos por minuto',
+          timestamp: hr.recorded_at,
+          path: `/saude-fisica/editar/frequencia/${hr.id}`,
+        })),
+        ...exams.map((ex) => {
+          const rawDate = ex.performed_at || ex.requested_at || ex.created_at;
+          const isoDate = rawDate.includes('T') ? rawDate : `${rawDate}T09:00:00.000Z`;
+          return {
+            id: `exam-${ex.id}`,
+            category: 'exame' as const,
+            title: ex.name,
+            subtitle: `${EXAM_STATUS_META[ex.status].label}${
+              ex.attachments.length > 0 ? ` • ${ex.attachments.length} anexo(s)` : ''
+            }`,
+            timestamp: isoDate,
+            path: `/exames/editar/${ex.id}`,
+          };
+        }),
         ...journals.map((j) => ({
           id: `journal-${j.id}`,
           category: 'diario' as const,
@@ -169,6 +238,8 @@ export const TimelinePage: React.FC = () => {
           { key: 'todas', label: 'Todos' },
           { key: 'consulta', label: 'Consultas' },
           { key: 'medicamento', label: 'Medicamentos' },
+          { key: 'saude_fisica', label: 'Saúde Física' },
+          { key: 'exame', label: 'Exames' },
           { key: 'humor', label: 'Humor' },
           { key: 'sono', label: 'Sono' },
           { key: 'diario', label: 'Diário' },
@@ -230,7 +301,7 @@ export const TimelinePage: React.FC = () => {
             Nenhum acontecimento encontrado
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Seus registros de consultas, medicamentos, humor, sono e diário aparecerão reunidos aqui.
+            Seus registros aparecerão reunidos aqui conforme você utilizar os módulos.
           </p>
         </div>
       ) : (

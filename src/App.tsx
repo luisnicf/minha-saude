@@ -13,12 +13,16 @@ import { JournalPage } from './modules/journal/JournalPage';
 import { JournalFormPage } from './modules/journal/JournalFormPage';
 import { MedicationsPage } from './modules/medications/MedicationsPage';
 import { MedicationFormPage } from './modules/medications/MedicationFormPage';
+import { PhysicalPage } from './modules/physical/PhysicalPage';
+import { PhysicalFormPage } from './modules/physical/PhysicalFormPage';
+import { ExamsPage } from './modules/exams/ExamsPage';
+import { ExamFormPage } from './modules/exams/ExamFormPage';
 import { TimelinePage } from './modules/timeline/TimelinePage';
 
 const PlaceholderPage: React.FC<{ title: string }> = ({ title }) => (
   <div className="rounded-card bg-white p-6 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
     <h1 className="text-lg font-semibold text-slate-800 dark:text-slate-100">{title}</h1>
-    <p className="mt-2 text-sm text-slate-500">Módulo em construção nas próximas etapas.</p>
+    <p className="mt-2 text-sm text-slate-500">Módulo em construção na etapa final.</p>
   </div>
 );
 
@@ -45,8 +49,12 @@ export default function App() {
             <Route path="/medicamentos" element={<MedicationsPage />} />
             <Route path="/medicamentos/novo" element={<MedicationFormPage />} />
             <Route path="/medicamentos/editar/:id" element={<MedicationFormPage />} />
-            <Route path="/saude-fisica/*" element={<PlaceholderPage title="Saúde Física" />} />
-            <Route path="/exames/*" element={<PlaceholderPage title="Exames e Documentos" />} />
+            <Route path="/saude-fisica" element={<PhysicalPage />} />
+            <Route path="/saude-fisica/novo" element={<PhysicalFormPage />} />
+            <Route path="/saude-fisica/editar/:tipo/:id" element={<PhysicalFormPage />} />
+            <Route path="/exames" element={<ExamsPage />} />
+            <Route path="/exames/novo" element={<ExamFormPage />} />
+            <Route path="/exames/editar/:id" element={<ExamFormPage />} />
             <Route path="/configuracoes" element={<PlaceholderPage title="Configurações e Backup" />} />
           </Route>
         </Routes>
