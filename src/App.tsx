@@ -3,8 +3,15 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { ThemeProvider } from './shared/theme/ThemeProvider';
 import { AppShell } from './shared/components/AppShell';
 import { DashboardPage } from './modules/dashboard/DashboardPage';
-import { AppointmentsPage } from './modules/appointments/AppointmentsPage.tsx';
-import { AppointmentFormPage } from './modules/appointments/AppointmentFormPage.tsx';
+import { AppointmentsPage } from './modules/appointments/AppointmentsPage';
+import { AppointmentFormPage } from './modules/appointments/AppointmentFormPage';
+import { MoodPage } from './modules/mood/MoodPage';
+import { MoodFormPage } from './modules/mood/MoodFormPage';
+import { SleepPage } from './modules/sleep/SleepPage';
+import { SleepFormPage } from './modules/sleep/SleepFormPage';
+import { JournalPage } from './modules/journal/JournalPage';
+import { JournalFormPage } from './modules/journal/JournalFormPage';
+import { TimelinePage } from './modules/timeline/TimelinePage';
 
 const PlaceholderPage: React.FC<{ title: string }> = ({ title }) => (
   <div className="rounded-card bg-white p-6 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
@@ -23,11 +30,17 @@ export default function App() {
             <Route path="/agenda" element={<AppointmentsPage />} />
             <Route path="/agenda/nova" element={<AppointmentFormPage />} />
             <Route path="/agenda/editar/:id" element={<AppointmentFormPage />} />
-            <Route path="/humor/*" element={<PlaceholderPage title="Monitoramento de Humor" />} />
-            <Route path="/historico" element={<PlaceholderPage title="Linha do Tempo" />} />
-            <Route path="/sono/*" element={<PlaceholderPage title="Sono e Rotina" />} />
+            <Route path="/humor" element={<MoodPage />} />
+            <Route path="/humor/novo" element={<MoodFormPage />} />
+            <Route path="/humor/editar/:id" element={<MoodFormPage />} />
+            <Route path="/historico" element={<TimelinePage />} />
+            <Route path="/sono" element={<SleepPage />} />
+            <Route path="/sono/novo" element={<SleepFormPage />} />
+            <Route path="/sono/editar/:id" element={<SleepFormPage />} />
+            <Route path="/diario" element={<JournalPage />} />
+            <Route path="/diario/novo" element={<JournalFormPage />} />
+            <Route path="/diario/editar/:id" element={<JournalFormPage />} />
             <Route path="/medicamentos/*" element={<PlaceholderPage title="Medicamentos" />} />
-            <Route path="/diario/*" element={<PlaceholderPage title="Diário Pessoal" />} />
             <Route path="/saude-fisica/*" element={<PlaceholderPage title="Saúde Física" />} />
             <Route path="/exames/*" element={<PlaceholderPage title="Exames e Documentos" />} />
             <Route path="/configuracoes" element={<PlaceholderPage title="Configurações e Backup" />} />

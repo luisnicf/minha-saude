@@ -1,0 +1,155 @@
+import { db } from '../../core/database/connection';
+import { generateId, nowIso } from '../../shared/utils/id';
+import { getMoodMeta, type MoodLevel } from '../mood/types';
+import type { JournalEntry } from './types';
+
+interface RawJournalRow {
+  id: string;
+  title: string;
+  content: string;
+  recorded_at: string;
+  tags?: string | null;
+  mood_entry_id?: string | null;
+  mood_value?: MoodLevel | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string | null;
+}
+
+function parseTags(raw?: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function mapRow(row: RawJournalRow): JournalEntry {
+  return {
+    id: row.id,
+    title: row.title,
+    content: row.content,
+    recorded_at: row.recorded_at,
+    tags: row.tags,
+    tagsList: parseTags(row.tags),
+    mood_entry_id: row.mood_entry_id,
+    mood_label: row.mood_value ? getMoodMeta(row.mood_value).label : null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    deleted_at: row.deleted_at,
+  };
+}
+
+export const journalRepository = {
+  async listEntries(): Promise<JournalEntry[]> {
+    const rows = await db.query<RawJournalRow>(`
+      SELECT
+        j.*,
+        m.mood AS mood_value
+      FROM journal_entries j
+      LEFT JOIN mood_entries m ON j.mood_entry_id = m.id AND m.deleted_at IS NULL
+      WHERE j.deleted_at IS NULL
+      ORDER BY j.recorded_at DESC;
+    `);
+    return rows.map(mapRow);
+  },
+
+  async getById(id: string): Promise<JournalEntry | null> {
+    const rows = await db.query<RawJournalRow>(
+      `
+      SELECT
+        j.*,
+        m.mood AS mood_value
+      FROM journal_entries j
+      LEFT JOIN mood_entries m ON j.mood_entry_id = m.id AND m.deleted_at IS NULL
+      WHERE j.id = ? AND j.deleted_at IS NULL;
+      `,
+      [id]
+    );
+    return rows[0] ? mapRow(rows[0]) : null;
+  },
+
+  async create(data: {
+    title: string;
+    content: string;
+    recorded_at: string;
+    tags: string[];
+    mood_entry_id?: string | null;
+  }): Promise<JournalEntry> {
+    const now = nowIso();
+    const id = generateId();
+    const tagsJson = data.tags.length > 0 ? JSON.stringify(data.tags) : null;
+
+    await db.run(
+      `INSERT INTO journal_entries (
+        id, title, content, recorded_at, tags, mood_entry_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+      [
+        id,
+        data.title.trim(),
+        data.content.trim(),
+        data.recorded_at,
+        tagsJson,
+        data.mood_entry_id || null,
+        now,
+        now,
+      ]
+    );
+
+    return {
+      id,
+      title: data.title.trim(),
+      content: data.content.trim(),
+      recorded_at: data.recorded_at,
+      tags: tagsJson,
+      tagsList: data.tags,
+      mood_entry_id: data.mood_entry_id || null,
+      mood_label: null,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+    };
+  },
+
+  async update(
+    id: string,
+    data: {
+      title: string;
+      content: string;
+      recorded_at: string;
+      tags: string[];
+      mood_entry_id?: string | null;
+    }
+  ): Promise<void> {
+    const tagsJson = data.tags.length > 0 ? JSON.stringify(data.tags) : null;
+    await db.run(
+      `UPDATE journal_entries SET
+        title = ?,
+        content = ?,
+        recorded_at = ?,
+        tags = ?,
+        mood_entry_id = ?,
+        updated_at = ?
+      WHERE id = ?;`,
+      [
+        data.title.trim(),
+        data.content.trim(),
+        data.recorded_at,
+        tagsJson,
+        data.mood_entry_id || null,
+        nowIso(),
+        id,
+      ]
+    );
+  },
+
+  async delete(id: string): Promise<void> {
+    const now = nowIso();
+    await db.run(
+      'UPDATE journal_entries SET deleted_at = ?, updated_at = ? WHERE id = ?;',
+      [now, now, id]
+    );
+  },
+};

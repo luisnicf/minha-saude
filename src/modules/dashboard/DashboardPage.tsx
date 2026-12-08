@@ -15,10 +15,16 @@ import {
   MoonStar,
   MapPin,
   Stethoscope,
+  ChevronRight,
 } from 'lucide-react';
 import { useTheme } from '../../shared/theme/ThemeProvider';
 import { appointmentsRepository } from '../appointments/repository';
 import type { AppointmentWithDetails } from '../appointments/types';
+import { moodRepository } from '../mood/repository';
+import { getMoodMeta, type MoodEntry } from '../mood/types';
+import { sleepRepository } from '../sleep/repository';
+import { formatDuration, type SleepEntry } from '../sleep/types';
+import { journalRepository } from '../journal/repository';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -36,19 +42,71 @@ const SHORTCUTS = [
   { label: 'Ajustes', to: '/configuracoes', icon: Settings },
 ];
 
+interface RecentRecord {
+  id: string;
+  label: string;
+  title: string;
+  timestamp: string;
+  path: string;
+}
+
 export const DashboardPage: React.FC = () => {
   const { theme, toggleTheme } = useTheme();
   const [nextAppointment, setNextAppointment] =
     useState<AppointmentWithDetails | null>(null);
+  const [latestMood, setLatestMood] = useState<MoodEntry | null>(null);
+  const [latestSleep, setLatestSleep] = useState<SleepEntry | null>(null);
+  const [recentRecords, setRecentRecords] = useState<RecentRecord[]>([]);
 
   const todayLabel = format(new Date(), "EEEE, d 'de' MMMM", { locale: ptBR });
 
   useEffect(() => {
-    appointmentsRepository
-      .getNextAppointment()
-      .then(setNextAppointment)
-      .catch(() => setNextAppointment(null));
+    async function loadDashboard() {
+      const [nextApp, mood, sleep, moods, sleeps, journals] = await Promise.all([
+        appointmentsRepository.getNextAppointment().catch(() => null),
+        moodRepository.getLatestEntry().catch(() => null),
+        sleepRepository.getLatestEntry().catch(() => null),
+        moodRepository.listEntries().catch(() => []),
+        sleepRepository.listEntries().catch(() => []),
+        journalRepository.listEntries().catch(() => []),
+      ]);
+
+      setNextAppointment(nextApp);
+      setLatestMood(mood);
+      setLatestSleep(sleep);
+
+      const combined: RecentRecord[] = [
+        ...moods.slice(0, 3).map((m) => ({
+          id: `m-${m.id}`,
+          label: 'Humor',
+          title: `${getMoodMeta(m.mood).label} • Energia ${m.energy}/5`,
+          timestamp: m.recorded_at,
+          path: `/humor/editar/${m.id}`,
+        })),
+        ...sleeps.slice(0, 3).map((s) => ({
+          id: `s-${s.id}`,
+          label: 'Sono',
+          title: `${formatDuration(s.duration_minutes)} • Qualidade ${s.quality}/5`,
+          timestamp: s.sleep_end,
+          path: `/sono/editar/${s.id}`,
+        })),
+        ...journals.slice(0, 3).map((j) => ({
+          id: `j-${j.id}`,
+          label: 'Diário',
+          title: j.title,
+          timestamp: j.recorded_at,
+          path: `/diario/editar/${j.id}`,
+        })),
+      ];
+
+      combined.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+      setRecentRecords(combined.slice(0, 4));
+    }
+
+    loadDashboard();
   }, []);
+
+  const moodMeta = latestMood ? getMoodMeta(latestMood.mood) : null;
 
   return (
     <div className="space-y-5">
@@ -74,7 +132,7 @@ export const DashboardPage: React.FC = () => {
         </button>
       </header>
 
-      {/* Próxima Consulta (vinda do SQLite) */}
+      {/* Próxima Consulta */}
       <section className="rounded-card bg-petrol-700 p-5 text-white shadow-sm">
         <div className="flex items-center justify-between">
           <span className="text-xs font-medium uppercase tracking-wider text-petrol-100">
@@ -123,6 +181,7 @@ export const DashboardPage: React.FC = () => {
         </Link>
       </section>
 
+      {/* Resumo Rápido: Humor & Sono */}
       <div className="grid grid-cols-2 gap-3">
         <Link
           to="/humor"
@@ -132,10 +191,24 @@ export const DashboardPage: React.FC = () => {
             <Smile className="h-4 w-4" />
             <span className="text-xs font-semibold uppercase tracking-wide">Humor</span>
           </div>
-          <p className="mt-2 text-sm font-medium text-slate-800 dark:text-slate-100">
-            Sem registro hoje
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500">Toque para registrar</p>
+          {latestMood && moodMeta ? (
+            <>
+              <p className="mt-2 text-sm font-bold text-slate-800 dark:text-slate-100">
+                {moodMeta.label}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Energia {latestMood.energy}/5 •{' '}
+                {format(new Date(latestMood.recorded_at), 'dd/MM HH:mm')}
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="mt-2 text-sm font-medium text-slate-800 dark:text-slate-100">
+                Sem registro hoje
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">Toque para registrar</p>
+            </>
+          )}
         </Link>
 
         <Link
@@ -148,13 +221,28 @@ export const DashboardPage: React.FC = () => {
               Último sono
             </span>
           </div>
-          <p className="mt-2 text-sm font-medium text-slate-800 dark:text-slate-100">
-            Sem registro
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500">Acompanhe sua rotina</p>
+          {latestSleep ? (
+            <>
+              <p className="mt-2 text-sm font-bold text-slate-800 dark:text-slate-100">
+                {formatDuration(latestSleep.duration_minutes)}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Qualid. {latestSleep.quality}/5 •{' '}
+                {format(new Date(latestSleep.sleep_end), 'dd/MM')}
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="mt-2 text-sm font-medium text-slate-800 dark:text-slate-100">
+                Sem registro
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">Acompanhe sua rotina</p>
+            </>
+          )}
         </Link>
       </div>
 
+      {/* Medicamentos Programados */}
       <section className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
@@ -172,6 +260,7 @@ export const DashboardPage: React.FC = () => {
         </p>
       </section>
 
+      {/* Atalhos para Módulos */}
       <section>
         <h2 className="mb-3 text-sm font-semibold text-slate-700 dark:text-slate-300">
           Atalhos rápidos
@@ -192,6 +281,7 @@ export const DashboardPage: React.FC = () => {
         </div>
       </section>
 
+      {/* Últimos Registros da Linha do Tempo */}
       <section className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-800 dark:text-slate-100">
@@ -204,9 +294,35 @@ export const DashboardPage: React.FC = () => {
             Linha do tempo
           </Link>
         </div>
-        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-          Seus registros recentes aparecerão aqui assim que você começar.
-        </p>
+
+        {recentRecords.length === 0 ? (
+          <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+            Seus registros recentes aparecerão aqui assim que você começar.
+          </p>
+        ) : (
+          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+            {recentRecords.map((rec) => (
+              <Link
+                key={rec.id}
+                to={rec.path}
+                className="flex items-center justify-between py-2.5 first:pt-0 last:pb-0"
+              >
+                <div>
+                  <span className="text-[11px] font-semibold uppercase text-petrol-700 dark:text-petrol-100">
+                    {rec.label}
+                  </span>
+                  <p className="text-xs font-medium text-slate-800 dark:text-slate-100">
+                    {rec.title}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1 text-[11px] text-slate-400">
+                  <span>{format(new Date(rec.timestamp), 'dd/MM')}</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );
