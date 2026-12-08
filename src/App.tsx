@@ -1,4 +1,3 @@
-import React from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { ThemeProvider } from './shared/theme/ThemeProvider';
 import { AppShell } from './shared/components/AppShell';
