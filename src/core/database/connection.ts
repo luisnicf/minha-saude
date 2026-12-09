@@ -5,6 +5,7 @@ import {
   SQLiteDBConnection,
 } from '@capacitor-community/sqlite';
 import initSqlJs, { Database as SqlJsDatabase, type SqlValue } from 'sql.js';
+import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 import { MIGRATIONS } from './migrations';
 
 const DB_NAME = 'minha_saude_db';
@@ -127,7 +128,7 @@ class DatabaseService {
       await this.executeRaw('PRAGMA foreign_keys = ON;', false);
     } else {
       const SQL = await initSqlJs({
-        locateFile: (file) => `${import.meta.env.BASE_URL}assets/${file}`,
+        locateFile: () => sqlWasmUrl,
       });
       const saved = await loadWebDbBytes();
       this.webDb = saved ? new SQL.Database(saved) : new SQL.Database();
