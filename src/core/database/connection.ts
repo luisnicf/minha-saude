@@ -127,7 +127,7 @@ class DatabaseService {
       await this.executeRaw('PRAGMA foreign_keys = ON;', false);
     } else {
       const SQL = await initSqlJs({
-        locateFile: () => '/assets/sql-wasm.wasm',
+        locateFile: (file) => `${import.meta.env.BASE_URL}assets/${file}`,
       });
       const saved = await loadWebDbBytes();
       this.webDb = saved ? new SQL.Database(saved) : new SQL.Database();
