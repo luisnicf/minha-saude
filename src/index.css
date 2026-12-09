@@ -3,16 +3,185 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: light;
+
+    /* Tints categóricos */
+    --ms-sage-tint: #E3F2E6;
+    --ms-lavender-tint: #EFEBF8;
+    --ms-slate-tint: #E6EFF5;
+    --ms-coral-tint: #FCE8E2;
+
+    /* Semântica de marca e categorias (Tema Claro) */
+    --ms-primary: #36533C;
+    --ms-on-primary: #FFFFFF;
+    --ms-primary-container: #4D6B53;
+    --ms-on-primary-container: #C8EACC;
+
+    --ms-secondary: #605888;
+    --ms-on-secondary: #FFFFFF;
+    --ms-secondary-container: #D2C8FF;
+    --ms-on-secondary-container: #595281;
+
+    --ms-tertiary: #3A4F5F;
+    --ms-on-tertiary: #FFFFFF;
+    --ms-tertiary-container: #526778;
+    --ms-on-tertiary-container: #CFE5F9;
+
+    --ms-coral: #9B442A;
+    --ms-on-coral: #FFFFFF;
+    --ms-coral-container: #FFDBD1;
+    --ms-on-coral-container: #3B0900;
+
+    /* Estados */
+    --ms-success: #2E6F40;
+    --ms-warning: #A36200;
+    --ms-error: #BA1A1A;
+    --ms-on-error: #FFFFFF;
+    --ms-error-container: #FFDAD6;
+    --ms-on-error-container: #93000A;
+
+    /* Superfícies em camadas (Tema Claro) */
+    --ms-background: #FEF9F2;
+    --ms-on-background: #1D1B18;
+    --ms-surface: #FEF9F2;
+    --ms-surface-dim: #DED9D3;
+    --ms-surface-bright: #FEF9F2;
+    --ms-surface-container-lowest: #FFFFFF;
+    --ms-surface-container-low: #F8F3EC;
+    --ms-surface-container: #F2EDE7;
+    --ms-surface-container-high: #ECE7E1;
+    --ms-surface-container-highest: #E7E2DC;
+    --ms-on-surface: #1D1B18;
+    --ms-surface-variant: #DEE4DB;
+    --ms-on-surface-variant: #424842;
+
+    /* Bordas e superfícies inversas */
+    --ms-outline: #6F756F;
+    --ms-outline-variant: #C2C8C0;
+    --ms-inverse-surface: #32302C;
+    --ms-inverse-on-surface: #F5F0EA;
+    --ms-inverse-primary: #AECFB2;
+
+    /* Elevação ambiental suave */
+    --ms-shadow-soft: 0 4px 20px rgba(29, 27, 24, 0.04);
+    --ms-shadow-elevated: 0 8px 28px rgba(29, 27, 24, 0.07);
+    --ms-focus-ring: #36533C;
+  }
+
+  .dark {
+    color-scheme: dark;
+
+    /* Tints categóricos adaptados ao escuro */
+    --ms-sage-tint: #203224;
+    --ms-lavender-tint: #2B2642;
+    --ms-slate-tint: #1E2C36;
+    --ms-coral-tint: #3D1F17;
+
+    /* Semântica de marca e categorias (Tema Escuro) */
+    --ms-primary: #AECFB2;
+    --ms-on-primary: #1A3622;
+    --ms-primary-container: #4D6B53;
+    --ms-on-primary-container: #C8EACC;
+
+    --ms-secondary: #C9C0F7;
+    --ms-on-secondary: #312A57;
+    --ms-secondary-container: #48406F;
+    --ms-on-secondary-container: #B8AEE4;
+
+    --ms-tertiary: #B3C9DC;
+    --ms-on-tertiary: #1E3342;
+    --ms-tertiary-container: #526778;
+    --ms-on-tertiary-container: #CFE5F9;
+
+    --ms-coral: #FFB5A0;
+    --ms-on-coral: #5E1702;
+    --ms-coral-container: #7C2D15;
+    --ms-on-coral-container: #FFDBD1;
+
+    /* Estados */
+    --ms-success: #538962;
+    --ms-warning: #AB7118;
+    --ms-error: #FFB4AB;
+    --ms-on-error: #690005;
+    --ms-error-container: #93000A;
+    --ms-on-error-container: #FFDAD6;
+
+    /* Superfícies em camadas (Tema Escuro) */
+    --ms-background: #141310;
+    --ms-on-background: #E7E2DC;
+    --ms-surface: #141310;
+    --ms-surface-dim: #141310;
+    --ms-surface-bright: #3B3935;
+    --ms-surface-container-lowest: #0F0E0B;
+    --ms-surface-container-low: #1D1B18;
+    --ms-surface-container: #211F1C;
+    --ms-surface-container-high: #2B2A26;
+    --ms-surface-container-highest: #363530;
+    --ms-on-surface: #E7E2DC;
+    --ms-surface-variant: #424842;
+    --ms-on-surface-variant: #C2C8C0;
+
+    /* Bordas e superfícies inversas */
+    --ms-outline: #8C928B;
+    --ms-outline-variant: #424842;
+    --ms-inverse-surface: #E7E2DC;
+    --ms-inverse-on-surface: #32302C;
+    --ms-inverse-primary: #47654E;
+
+    /* Elevação ambiental suave */
+    --ms-shadow-soft: 0 4px 20px rgba(0, 0, 0, 0.28);
+    --ms-shadow-elevated: 0 8px 28px rgba(0, 0, 0, 0.38);
+    --ms-focus-ring: #AECFB2;
+  }
+
   html {
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-family: 'Instrument Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     -webkit-tap-highlight-color: transparent;
+    background-color: var(--ms-background);
+    color: var(--ms-on-background);
   }
 
   body {
-    @apply bg-slate-50 text-slate-800 antialiased transition-colors duration-200;
+    background-color: var(--ms-background);
+    color: var(--ms-on-background);
+    @apply antialiased transition-colors duration-200;
   }
 
-  .dark body {
-    @apply bg-slate-950 text-slate-100;
+  h1,
+  h2,
+  .font-display {
+    font-family: 'Alata', 'Instrument Sans', system-ui, sans-serif;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ms-focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  .font-tabular {
+    font-family: 'Red Hat Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .shadow-soft {
+    box-shadow: var(--ms-shadow-soft);
+  }
+
+  .shadow-soft-elevated {
+    box-shadow: var(--ms-shadow-elevated);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
