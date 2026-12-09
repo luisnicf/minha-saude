@@ -6,6 +6,7 @@ import {
 } from '@capacitor-community/sqlite';
 import initSqlJs, { Database as SqlJsDatabase, type SqlValue } from 'sql.js';
 import { MIGRATIONS } from './migrations';
+
 const DB_NAME = 'minha_saude_db';
 const IDB_NAME = 'minha_saude_web_store';
 const IDB_STORE = 'sqlite_files';
@@ -43,13 +44,26 @@ async function saveWebDbBytes(bytes: Uint8Array): Promise<void> {
     try {
       const req = indexedDB.open(IDB_NAME, 1);
       req.onupgradeneeded = () => {
-        req.result.createObjectStore(IDB_STORE);
+        if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+          req.result.createObjectStore(IDB_STORE);
+        }
       };
       req.onsuccess = () => {
-        const tx = req.result.transaction(IDB_STORE, 'readwrite');
+        const database = req.result;
+        const tx = database.transaction(IDB_STORE, 'readwrite');
         tx.objectStore(IDB_STORE).put(bytes, DB_NAME);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
+        tx.oncomplete = () => {
+          database.close();
+          resolve();
+        };
+        tx.onerror = () => {
+          database.close();
+          resolve();
+        };
+        tx.onabort = () => {
+          database.close();
+          resolve();
+        };
       };
       req.onerror = () => resolve();
     } catch {
@@ -64,12 +78,25 @@ class DatabaseService {
   private webDb: SqlJsDatabase | null = null;
   private initPromise: Promise<void> | null = null;
   private isNative = Capacitor.isNativePlatform();
+  private transactionActive = false;
+  private transactionQueue: Promise<void> = Promise.resolve();
 
   public async initialize(): Promise<void> {
     if (this.nativeDb || this.webDb) return;
     if (this.initPromise) return this.initPromise;
 
-    this.initPromise = this._connectAndMigrate();
+    const promise = this._connectAndMigrate().catch((error) => {
+      this.nativeDb = null;
+      this.webDb = null;
+      this.transactionActive = false;
+      throw error;
+    }).finally(() => {
+      if (this.initPromise === promise) {
+        this.initPromise = null;
+      }
+    });
+
+    this.initPromise = promise;
     return this.initPromise;
   }
 
@@ -91,7 +118,10 @@ class DatabaseService {
         );
       }
 
-      await this.nativeDb.open();
+      const isOpen = await this.nativeDb.isDBOpen();
+      if (!isOpen.result) {
+        await this.nativeDb.open();
+      }
       await this.nativeDb.execute('PRAGMA foreign_keys = ON;');
     } else {
       const SQL = await initSqlJs({
@@ -114,6 +144,65 @@ class DatabaseService {
     }
   }
 
+  private async beginTransactionInternal(): Promise<void> {
+    if (this.isNative) {
+      await this.nativeDb!.beginTransaction();
+    } else {
+      this.webDb!.exec('BEGIN TRANSACTION;');
+    }
+    this.transactionActive = true;
+  }
+
+  private async commitTransactionInternal(): Promise<void> {
+    if (this.isNative) {
+      await this.nativeDb!.commitTransaction();
+    } else {
+      this.webDb!.exec('COMMIT;');
+    }
+    this.transactionActive = false;
+  }
+
+  private async rollbackTransactionInternal(): Promise<void> {
+    if (!this.transactionActive) return;
+    try {
+      if (this.isNative) {
+        const active = await this.nativeDb!.isTransactionActive();
+        if (active.result) {
+          await this.nativeDb!.rollbackTransaction();
+        }
+      } else {
+        this.webDb!.exec('ROLLBACK;');
+      }
+    } catch {
+      // Evita mascarar o erro original caso a transação já tenha sido encerrada pelo driver
+    } finally {
+      this.transactionActive = false;
+    }
+  }
+
+  private async runInExclusiveTransaction(work: () => Promise<void>): Promise<void> {
+    const runTask = async () => {
+      if (this.transactionActive) {
+        throw new Error('Transações aninhadas não são suportadas.');
+      }
+
+      await this.beginTransactionInternal();
+      try {
+        await work();
+        await this.commitTransactionInternal();
+        await this.persistWebStore();
+      } catch (error) {
+        await this.rollbackTransactionInternal();
+        await this.persistWebStore();
+        throw error;
+      }
+    };
+
+    const nextInQueue = this.transactionQueue.then(runTask, runTask);
+    this.transactionQueue = nextInQueue.catch(() => undefined);
+    return nextInQueue;
+  }
+
   private async runMigrations(): Promise<void> {
     await this.executeRaw(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -133,8 +222,7 @@ class DatabaseService {
     for (const migration of MIGRATIONS) {
       if (appliedVersions.has(migration.version)) continue;
 
-      await this.executeRaw('BEGIN TRANSACTION;');
-      try {
+      await this.runInExclusiveTransaction(async () => {
         for (const sql of migration.statements) {
           await this.executeRaw(sql);
         }
@@ -142,11 +230,7 @@ class DatabaseService {
           'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?);',
           [migration.version, migration.name, new Date().toISOString()]
         );
-        await this.executeRaw('COMMIT;');
-      } catch (error) {
-        await this.executeRaw('ROLLBACK;');
-        throw error;
-      }
+      });
     }
   }
 
@@ -189,20 +273,14 @@ class DatabaseService {
   public async run(sql: string, params: unknown[] = []): Promise<void> {
     await this.initialize();
     await this.runRaw(sql, params);
-    await this.persistWebStore();
+    if (!this.transactionActive) {
+      await this.persistWebStore();
+    }
   }
 
   public async transaction(work: () => Promise<void>): Promise<void> {
     await this.initialize();
-    await this.executeRaw('BEGIN TRANSACTION;');
-    try {
-      await work();
-      await this.executeRaw('COMMIT;');
-      await this.persistWebStore();
-    } catch (error) {
-      await this.executeRaw('ROLLBACK;');
-      throw error;
-    }
+    return this.runInExclusiveTransaction(work);
   }
 
   private async persistWebStore(): Promise<void> {
