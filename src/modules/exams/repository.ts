@@ -1,15 +1,21 @@
 import { db } from '../../core/database/connection';
 import { attachmentStorage } from '../../core/storage/attachmentStorage';
 import { generateId, nowIso } from '../../shared/utils/id';
+import { profilesRepository } from '../profile/repository';
 import type { Exam, ExamAttachment, ExamStatus, ExamWithDetails } from './types';
 
 type RawExamRow = Omit<ExamWithDetails, 'attachments'>;
 
+async function resolveProfileId(profileId?: string): Promise<string> {
+  return profileId || profilesRepository.getActiveProfileId();
+}
+
 export const examsRepository = {
-  async listExams(): Promise<ExamWithDetails[]> {
+  async listExams(profileId?: string): Promise<ExamWithDetails[]> {
+    const activeProfileId = await resolveProfileId(profileId);
     const [exams, attachments] = await Promise.all([
-      db.query<RawExamRow>(`
-        SELECT
+      db.query<RawExamRow>(
+        `SELECT
           e.*,
           d.name AS doctor_name,
           l.name AS location_name,
@@ -18,13 +24,15 @@ export const examsRepository = {
         LEFT JOIN doctors d ON e.doctor_id = d.id AND d.deleted_at IS NULL
         LEFT JOIN locations l ON e.location_id = l.id AND l.deleted_at IS NULL
         LEFT JOIN appointments a ON e.appointment_id = a.id AND a.deleted_at IS NULL
-        WHERE e.deleted_at IS NULL
-        ORDER BY COALESCE(e.performed_at, e.requested_at, e.created_at) DESC;
-      `),
+        WHERE e.deleted_at IS NULL AND e.profile_id = ?
+        ORDER BY COALESCE(e.performed_at, e.requested_at, e.created_at) DESC;`,
+        [activeProfileId]
+      ),
       db.query<ExamAttachment>(
         `SELECT * FROM attachments
-         WHERE entity_type = 'exam' AND deleted_at IS NULL
-         ORDER BY created_at ASC;`
+         WHERE entity_type = 'exam' AND profile_id = ? AND deleted_at IS NULL
+         ORDER BY created_at ASC;`,
+        [activeProfileId]
       ),
     ]);
 
@@ -43,8 +51,7 @@ export const examsRepository = {
 
   async getById(id: string): Promise<ExamWithDetails | null> {
     const rows = await db.query<RawExamRow>(
-      `
-      SELECT
+      `SELECT
         e.*,
         d.name AS doctor_name,
         l.name AS location_name,
@@ -53,8 +60,7 @@ export const examsRepository = {
       LEFT JOIN doctors d ON e.doctor_id = d.id AND d.deleted_at IS NULL
       LEFT JOIN locations l ON e.location_id = l.id AND l.deleted_at IS NULL
       LEFT JOIN appointments a ON e.appointment_id = a.id AND a.deleted_at IS NULL
-      WHERE e.id = ? AND e.deleted_at IS NULL;
-      `,
+      WHERE e.id = ? AND e.deleted_at IS NULL;`,
       [id]
     );
     if (!rows[0]) return null;
@@ -86,19 +92,22 @@ export const examsRepository = {
       appointment_id?: string | null;
       status: ExamStatus;
       notes?: string;
+      profile_id?: string;
     },
     files: File[] = []
   ): Promise<Exam> {
     const now = nowIso();
     const id = generateId();
+    const activeProfileId = await resolveProfileId(data.profile_id);
 
     await db.run(
       `INSERT INTO exams (
-        id, name, category, requested_at, performed_at, location_id,
+        id, profile_id, name, category, requested_at, performed_at, location_id,
         doctor_id, appointment_id, status, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         id,
+        activeProfileId,
         data.name.trim(),
         data.category?.trim() || null,
         data.requested_at || null,
@@ -114,7 +123,7 @@ export const examsRepository = {
     );
 
     for (const file of files) {
-      await this.addAttachment(id, file);
+      await this.addAttachment(id, file, activeProfileId);
     }
 
     return {
@@ -182,19 +191,25 @@ export const examsRepository = {
     }
   },
 
-  async addAttachment(examId: string, file: File): Promise<ExamAttachment> {
+  async addAttachment(
+    examId: string,
+    file: File,
+    profileId?: string
+  ): Promise<ExamAttachment> {
     const now = nowIso();
     const attId = generateId();
+    const activeProfileId = await resolveProfileId(profileId);
     const storageKey = `exam_${examId}_${attId}`;
 
     await attachmentStorage.saveFile(storageKey, file);
 
     await db.run(
       `INSERT INTO attachments (
-        id, entity_type, entity_id, file_name, mime_type, file_path, file_size, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        id, profile_id, entity_type, entity_id, file_name, mime_type, file_path, file_size, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         attId,
+        activeProfileId,
         'exam',
         examId,
         file.name,
@@ -227,6 +242,10 @@ export const examsRepository = {
       [now, now, attachment.id]
     );
     await attachmentStorage.deleteFile(attachment.file_path);
+  },
+
+  async deleteAttachment(attachment: ExamAttachment): Promise<void> {
+    await this.removeAttachment(attachment);
   },
 
   async delete(id: string): Promise<void> {

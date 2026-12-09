@@ -12,6 +12,7 @@ import {
   Pill,
   Smile,
 } from 'lucide-react';
+import { useProfile } from '../profile/ProfileProvider';
 import { appointmentsRepository } from '../appointments/repository';
 import { moodRepository } from '../mood/repository';
 import { getMoodMeta } from '../mood/types';
@@ -73,6 +74,8 @@ function renderCategoryBadge(category: Exclude<TimelineCategory, 'all'>) {
 }
 
 export function TimelinePage() {
+  const { activeProfileId } = useProfile();
+
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<TimelineItem[]>([]);
   const [category, setCategory] = useState<TimelineCategory>('all');
@@ -93,15 +96,15 @@ export function TimelinePage() {
         bloodPressures,
         heartRates,
       ] = await Promise.all([
-        appointmentsRepository.listAppointments(),
-        medicationsRepository.listLogs(),
-        examsRepository.listExams(),
-        moodRepository.listEntries(),
-        sleepRepository.listEntries(),
-        journalRepository.listEntries(),
-        physicalRepository.listWeights(),
-        physicalRepository.listBloodPressures(),
-        physicalRepository.listHeartRates(),
+        appointmentsRepository.listAppointments(activeProfileId),
+        medicationsRepository.listLogs(60, activeProfileId),
+        examsRepository.listExams(activeProfileId),
+        moodRepository.listEntries(undefined, activeProfileId),
+        sleepRepository.listEntries(undefined, activeProfileId),
+        journalRepository.listEntries(activeProfileId),
+        physicalRepository.listWeights(activeProfileId),
+        physicalRepository.listBloodPressures(activeProfileId),
+        physicalRepository.listHeartRates(activeProfileId),
       ]);
 
       const combined: TimelineItem[] = [];
@@ -228,7 +231,7 @@ export function TimelinePage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeProfileId]);
 
   useEffect(() => {
     void loadTimeline();

@@ -6,17 +6,21 @@ import {
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  Lock,
   Moon,
   Send,
+  Shield,
   Sun,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { db } from '../../core/database/connection';
-import { attachmentStorage } from '../../core/storage/attachmentStorage';
 import { notificationService } from '../../core/notifications/notificationService';
+import { useAppLock } from '../../core/security/appLockProvider';
+import { isValidSixDigitPin } from '../../core/security/appLockService';
 import { useTheme } from '../../shared/theme/ThemeProvider';
 import { nowIso } from '../../shared/utils/id';
+import { useProfile } from '../profile/ProfileProvider';
 import { backupService } from './backupService';
 
 interface NotificationPrefs {
@@ -28,6 +32,15 @@ interface NotificationPrefs {
 
 export function SettingsPage() {
   const { theme, toggleTheme } = useTheme();
+  const { refreshProfiles } = useProfile();
+  const {
+    settings: lockSettings,
+    configurePin,
+    disablePin,
+    toggleBiometric,
+    updateAutoLockSeconds,
+    lockNow,
+  } = useAppLock();
   const isDark = theme === 'dark';
 
   const [prefs, setPrefs] = useState<NotificationPrefs>({
@@ -36,6 +49,10 @@ export function SettingsPage() {
     sleep_reminder_enabled: 0,
     sleep_reminder_time: '22:30',
   });
+  const [pinInput, setPinInput] = useState('');
+  const [confirmPinInput, setConfirmPinInput] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -111,6 +128,49 @@ export function SettingsPage() {
     }
   }
 
+  async function handleSavePin(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatusMessage(null);
+    setErrorMessage(null);
+
+    if (!isValidSixDigitPin(pinInput)) {
+      setErrorMessage('Digite um PIN com exatamente 6 números.');
+      return;
+    }
+    if (pinInput !== confirmPinInput) {
+      setErrorMessage('A confirmação do PIN não coincide.');
+      return;
+    }
+
+    setSavingPin(true);
+    try {
+      await configurePin(pinInput);
+      setPinInput('');
+      setConfirmPinInput('');
+      setStatusMessage('PIN de 6 dígitos configurado.');
+    } catch (error) {
+      console.error('Erro ao configurar PIN:', error);
+      setErrorMessage('Não foi possível salvar o PIN.');
+    } finally {
+      setSavingPin(false);
+    }
+  }
+
+  async function handleRemovePin() {
+    setStatusMessage(null);
+    setErrorMessage(null);
+    setSavingPin(true);
+    try {
+      await disablePin();
+      setStatusMessage('Bloqueio por PIN desativado.');
+    } catch (error) {
+      console.error('Erro ao desativar PIN:', error);
+      setErrorMessage('Não foi possível desativar o PIN.');
+    } finally {
+      setSavingPin(false);
+    }
+  }
+
   async function handleSendTest() {
     setStatusMessage(null);
     setErrorMessage(null);
@@ -137,7 +197,7 @@ export function SettingsPage() {
       a.download = `minha-saude-backup-${stamp}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      setStatusMessage('Backup JSON exportado com sucesso.');
+      setStatusMessage('Backup JSON (v2) exportado com sucesso.');
     } catch (error) {
       console.error('Erro ao exportar backup:', error);
       setErrorMessage('Falha ao exportar o backup.');
@@ -155,7 +215,7 @@ export function SettingsPage() {
     try {
       const text = await file.text();
       const res = await backupService.importAllData(text);
-      await loadPrefs();
+      await Promise.all([loadPrefs(), refreshProfiles()]);
       setStatusMessage(
         `Backup restaurado: ${res.recordsCount} registros e ${res.filesCount} anexos.`
       );
@@ -176,37 +236,9 @@ export function SettingsPage() {
     setStatusMessage(null);
     setErrorMessage(null);
     try {
-      const attachmentRows = await db.query<{ file_path: string }>(
-        'SELECT file_path FROM attachments;'
-      );
-      for (const row of attachmentRows) {
-        if (row.file_path) {
-          await attachmentStorage.deleteFile(row.file_path);
-        }
-      }
-
-      const tablesToClear = [
-        'medication_logs',
-        'medications',
-        'attachments',
-        'exams',
-        'journal_entries',
-        'mood_entries',
-        'sleep_entries',
-        'weight_entries',
-        'blood_pressure_entries',
-        'heart_rate_entries',
-        'appointments',
-        'doctors',
-        'locations',
-      ];
-
-      for (const tbl of tablesToClear) {
-        await db.run(`DELETE FROM ${tbl};`);
-      }
-
+      await backupService.clearAllData();
       setResetConfirmOpen(false);
-      await loadPrefs();
+      await Promise.all([loadPrefs(), refreshProfiles()]);
       setStatusMessage('Todos os registros locais foram removidos.');
     } catch (error) {
       console.error('Erro ao limpar dados:', error);
@@ -226,7 +258,7 @@ export function SettingsPage() {
           Configurações
         </h1>
         <p className="text-sm text-on-surface-variant">
-          Tema, lembretes diários, backup local e resumo para consulta.
+          Tema, segurança por PIN, lembretes diários, backup local e resumo para consulta.
         </p>
       </header>
 
@@ -278,6 +310,148 @@ export function SettingsPage() {
         >
           Alternar tema
         </button>
+      </section>
+
+      {/* Segurança: PIN de 6 dígitos e biometria */}
+      <section
+        aria-label="Segurança e bloqueio local"
+        className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-sage text-primary">
+              <Shield className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-on-surface">
+                Bloqueio local (PIN de 6 dígitos)
+              </h2>
+              <p className="text-xs text-on-surface-variant">
+                {lockSettings.hasPin
+                  ? 'PIN ativo neste aparelho'
+                  : 'Nenhum PIN configurado'}
+              </p>
+            </div>
+          </div>
+
+          {lockSettings.hasPin && (
+            <button
+              type="button"
+              onClick={lockNow}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-on-surface hover:bg-surface-container-high"
+            >
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Bloquear agora</span>
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={(e) => void handleSavePin(e)} className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="settings-pin"
+                className="block text-xs font-semibold text-on-surface"
+              >
+                {lockSettings.hasPin ? 'Novo PIN (6 dígitos)' : 'Criar PIN (6 dígitos)'}
+              </label>
+              <input
+                id="settings-pin"
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                pattern="\d{6}"
+                value={pinInput}
+                onChange={(e) =>
+                  setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))
+                }
+                placeholder="••••••"
+                className="mt-1 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="settings-pin-confirm"
+                className="block text-xs font-semibold text-on-surface"
+              >
+                Confirmar PIN
+              </label>
+              <input
+                id="settings-pin-confirm"
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                pattern="\d{6}"
+                value={confirmPinInput}
+                onChange={(e) =>
+                  setConfirmPinInput(
+                    e.target.value.replace(/\D/g, '').slice(0, 6)
+                  )
+                }
+                placeholder="••••••"
+                className="mt-1 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              disabled={savingPin}
+              className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-primary px-5 py-2.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-container disabled:opacity-60"
+            >
+              {savingPin ? 'Salvando...' : 'Salvar PIN'}
+            </button>
+
+            {lockSettings.hasPin && (
+              <button
+                type="button"
+                disabled={savingPin}
+                onClick={() => void handleRemovePin()}
+                className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-tint-coral px-4 py-2.5 text-xs font-semibold text-coral"
+              >
+                Desativar PIN
+              </button>
+            )}
+          </div>
+        </form>
+
+        {lockSettings.hasPin && (
+          <div className="space-y-3 border-t border-outline-variant/40 pt-3">
+            <label className="flex min-h-[44px] items-center justify-between gap-3 rounded-lg bg-surface-container px-3.5 py-2 text-xs font-semibold text-on-surface">
+              <span>Permitir desbloqueio biométrico (quando disponível)</span>
+              <input
+                type="checkbox"
+                checked={lockSettings.biometricEnabled}
+                onChange={(e) => void toggleBiometric(e.target.checked)}
+                className="h-4 w-4 rounded accent-primary"
+              />
+            </label>
+
+            <div className="flex items-center justify-between gap-3">
+              <label
+                htmlFor="settings-autolock"
+                className="text-xs font-semibold text-on-surface"
+              >
+                Bloquear ao voltar do segundo plano:
+              </label>
+              <select
+                id="settings-autolock"
+                value={lockSettings.autoLockSeconds}
+                onChange={(e) =>
+                  void updateAutoLockSeconds(Number(e.target.value))
+                }
+                className="min-h-[44px] rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 py-1.5 text-xs font-semibold text-on-surface"
+              >
+                <option value={0}>Imediatamente</option>
+                <option value={30}>Após 30 segundos</option>
+                <option value={60}>Após 1 minuto</option>
+                <option value={300}>Após 5 minutos</option>
+              </select>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Lembretes diários */}
@@ -414,7 +588,7 @@ export function SettingsPage() {
           Backup e restauração local
         </h2>
         <p className="text-xs leading-relaxed text-on-surface-variant">
-          Exporte seus registros e anexos em arquivo JSON ou restaure um backup anterior válido.
+          Exporte seus perfis, registros e anexos em arquivo JSON ou restaure um backup anterior (v1 ou v2).
         </p>
 
         <div className="flex flex-wrap gap-2.5">
@@ -505,4 +679,4 @@ export function SettingsPage() {
       )}
     </div>
   );
-}
+} 

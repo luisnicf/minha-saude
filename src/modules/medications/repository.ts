@@ -1,6 +1,7 @@
 import { db } from '../../core/database/connection';
 import { notificationService } from '../../core/notifications/notificationService';
 import { generateId, nowIso } from '../../shared/utils/id';
+import { profilesRepository } from '../profile/repository';
 import type {
   Medication,
   MedicationLog,
@@ -65,30 +66,34 @@ function getTodayDateString(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+async function resolveProfileId(profileId?: string): Promise<string> {
+  return profileId || profilesRepository.getActiveProfileId();
+}
+
 export const medicationsRepository = {
-  async listMedications(): Promise<Medication[]> {
-    const rows = await db.query<RawMedicationRow>(`
-      SELECT
+  async listMedications(profileId?: string): Promise<Medication[]> {
+    const activeProfileId = await resolveProfileId(profileId);
+    const rows = await db.query<RawMedicationRow>(
+      `SELECT
         m.*,
         d.name AS doctor_name
       FROM medications m
       LEFT JOIN doctors d ON m.doctor_id = d.id AND d.deleted_at IS NULL
-      WHERE m.deleted_at IS NULL
-      ORDER BY m.is_active DESC, m.name ASC;
-    `);
+      WHERE m.deleted_at IS NULL AND m.profile_id = ?
+      ORDER BY m.is_active DESC, m.name ASC;`,
+      [activeProfileId]
+    );
     return rows.map(mapMedication);
   },
 
   async getById(id: string): Promise<Medication | null> {
     const rows = await db.query<RawMedicationRow>(
-      `
-      SELECT
+      `SELECT
         m.*,
         d.name AS doctor_name
       FROM medications m
       LEFT JOIN doctors d ON m.doctor_id = d.id AND d.deleted_at IS NULL
-      WHERE m.id = ? AND m.deleted_at IS NULL;
-      `,
+      WHERE m.id = ? AND m.deleted_at IS NULL;`,
       [id]
     );
     return rows[0] ? mapMedication(rows[0]) : null;
@@ -106,19 +111,22 @@ export const medicationsRepository = {
     doctor_id?: string | null;
     is_active: boolean;
     notes?: string;
+    profile_id?: string;
   }): Promise<Medication> {
     const now = nowIso();
     const id = generateId();
+    const activeProfileId = await resolveProfileId(data.profile_id);
     const cleanSchedules = [...new Set(data.schedules.filter(Boolean))].sort();
     const schedulesJson = JSON.stringify(cleanSchedules);
 
     await db.run(
       `INSERT INTO medications (
-        id, name, presentation, dosage, route, frequency, schedules,
+        id, profile_id, name, presentation, dosage, route, frequency, schedules,
         start_date, end_date, doctor_id, is_active, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         id,
+        activeProfileId,
         data.name.trim(),
         data.presentation?.trim() || null,
         data.dosage.trim(),
@@ -250,9 +258,10 @@ export const medicationsRepository = {
   },
 
   // --- CONTROLE DE DOSES E HISTÓRICO ---
-  async getTodayDoses(): Promise<TodayDoseItem[]> {
+  async getTodayDoses(profileId?: string): Promise<TodayDoseItem[]> {
+    const activeProfileId = await resolveProfileId(profileId);
     const todayStr = getTodayDateString();
-    const allMeds = await this.listMedications();
+    const allMeds = await this.listMedications(activeProfileId);
 
     const activeToday = allMeds.filter((med) => {
       if (!med.is_active) return false;
@@ -263,8 +272,8 @@ export const medicationsRepository = {
 
     const todayLogs = await db.query<MedicationLog>(
       `SELECT * FROM medication_logs
-       WHERE deleted_at IS NULL AND scheduled_for LIKE ?;`,
-      [`${todayStr}%`]
+       WHERE deleted_at IS NULL AND profile_id = ? AND scheduled_for LIKE ?;`,
+      [activeProfileId, `${todayStr}%`]
     );
 
     const logByKey = new Map<string, MedicationLog>();
@@ -296,13 +305,15 @@ export const medicationsRepository = {
     scheduled_for: string;
     status: MedicationLogStatus;
     notes?: string;
+    profile_id?: string;
   }): Promise<void> {
     const now = nowIso();
+    const activeProfileId = await resolveProfileId(data.profile_id);
     const existing = await db.query<MedicationLog>(
       `SELECT * FROM medication_logs
-       WHERE medication_id = ? AND scheduled_for = ? AND deleted_at IS NULL
+       WHERE medication_id = ? AND scheduled_for = ? AND profile_id = ? AND deleted_at IS NULL
        LIMIT 1;`,
-      [data.medication.id, data.scheduled_for]
+      [data.medication.id, data.scheduled_for, activeProfileId]
     );
 
     if (existing[0]) {
@@ -324,10 +335,11 @@ export const medicationsRepository = {
     } else {
       await db.run(
         `INSERT INTO medication_logs (
-          id, medication_id, scheduled_for, taken_at, status, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+          id, profile_id, medication_id, scheduled_for, taken_at, status, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           generateId(),
+          activeProfileId,
           data.medication.id,
           data.scheduled_for,
           data.status === 'tomado' ? now : null,
@@ -351,20 +363,19 @@ export const medicationsRepository = {
     }
   },
 
-  async listLogs(limit = 60): Promise<MedicationLog[]> {
+  async listLogs(limit = 60, profileId?: string): Promise<MedicationLog[]> {
+    const activeProfileId = await resolveProfileId(profileId);
     return db.query<MedicationLog>(
-      `
-      SELECT
+      `SELECT
         l.*,
         m.name AS medication_name,
         m.dosage AS medication_dosage
       FROM medication_logs l
       INNER JOIN medications m ON l.medication_id = m.id
-      WHERE l.deleted_at IS NULL AND m.deleted_at IS NULL
+      WHERE l.deleted_at IS NULL AND m.deleted_at IS NULL AND l.profile_id = ?
       ORDER BY COALESCE(l.taken_at, l.scheduled_for) DESC
-      LIMIT ?;
-      `,
-      [limit]
+      LIMIT ?;`,
+      [activeProfileId, limit]
     );
   },
 };

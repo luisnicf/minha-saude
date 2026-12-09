@@ -1,6 +1,6 @@
 import { db } from '../../core/database/connection';
-import { notificationService } from '../../core/notifications/notificationService';
 import { generateId, nowIso } from '../../shared/utils/id';
+import { profilesRepository } from '../profile/repository';
 import type {
   Appointment,
   AppointmentStatus,
@@ -10,11 +10,17 @@ import type {
   LocationType,
 } from './types';
 
+async function resolveProfileId(profileId?: string): Promise<string> {
+  return profileId || profilesRepository.getActiveProfileId();
+}
+
 export const appointmentsRepository = {
-  // --- MÉDICOS ---
-  async listDoctors(): Promise<Doctor[]> {
+  // --- PROFISSIONAIS ---
+  async listDoctors(profileId?: string): Promise<Doctor[]> {
+    const activeProfileId = await resolveProfileId(profileId);
     return db.query<Doctor>(
-      'SELECT * FROM doctors WHERE deleted_at IS NULL ORDER BY name ASC;'
+      'SELECT * FROM doctors WHERE deleted_at IS NULL AND profile_id = ? ORDER BY name ASC;',
+      [activeProfileId]
     );
   },
 
@@ -23,8 +29,10 @@ export const appointmentsRepository = {
     specialty?: string;
     phone?: string;
     notes?: string;
+    profile_id?: string;
   }): Promise<Doctor> {
     const now = nowIso();
+    const activeProfileId = await resolveProfileId(data.profile_id);
     const doctor: Doctor = {
       id: generateId(),
       name: data.name.trim(),
@@ -37,10 +45,11 @@ export const appointmentsRepository = {
     };
 
     await db.run(
-      `INSERT INTO doctors (id, name, specialty, phone, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?);`,
+      `INSERT INTO doctors (id, profile_id, name, specialty, phone, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         doctor.id,
+        activeProfileId,
         doctor.name,
         doctor.specialty,
         doctor.phone,
@@ -54,9 +63,11 @@ export const appointmentsRepository = {
   },
 
   // --- ESTABELECIMENTOS ---
-  async listLocations(): Promise<Location[]> {
+  async listLocations(profileId?: string): Promise<Location[]> {
+    const activeProfileId = await resolveProfileId(profileId);
     return db.query<Location>(
-      'SELECT * FROM locations WHERE deleted_at IS NULL ORDER BY name ASC;'
+      'SELECT * FROM locations WHERE deleted_at IS NULL AND profile_id = ? ORDER BY name ASC;',
+      [activeProfileId]
     );
   },
 
@@ -65,8 +76,10 @@ export const appointmentsRepository = {
     type: LocationType;
     address?: string;
     phone?: string;
+    profile_id?: string;
   }): Promise<Location> {
     const now = nowIso();
+    const activeProfileId = await resolveProfileId(data.profile_id);
     const location: Location = {
       id: generateId(),
       name: data.name.trim(),
@@ -79,10 +92,11 @@ export const appointmentsRepository = {
     };
 
     await db.run(
-      `INSERT INTO locations (id, name, type, address, phone, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?);`,
+      `INSERT INTO locations (id, profile_id, name, type, address, phone, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         location.id,
+        activeProfileId,
         location.name,
         location.type,
         location.address,
@@ -96,9 +110,10 @@ export const appointmentsRepository = {
   },
 
   // --- CONSULTAS ---
-  async listAppointments(): Promise<AppointmentWithDetails[]> {
-    return db.query<AppointmentWithDetails>(`
-      SELECT
+  async listAppointments(profileId?: string): Promise<AppointmentWithDetails[]> {
+    const activeProfileId = await resolveProfileId(profileId);
+    return db.query<AppointmentWithDetails>(
+      `SELECT
         a.*,
         d.name AS doctor_name,
         d.specialty AS doctor_specialty,
@@ -107,18 +122,18 @@ export const appointmentsRepository = {
         l.address AS location_address,
         p.title AS parent_title
       FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.id AND d.deleted_at IS NULL
-      LEFT JOIN locations l ON a.location_id = l.id AND l.deleted_at IS NULL
-      LEFT JOIN appointments p ON a.parent_appointment_id = p.id AND p.deleted_at IS NULL
-      WHERE a.deleted_at IS NULL
-      ORDER BY a.date_time ASC;
-    `);
+      LEFT JOIN doctors d ON a.doctor_id = d.id
+      LEFT JOIN locations l ON a.location_id = l.id
+      LEFT JOIN appointments p ON a.parent_appointment_id = p.id
+      WHERE a.deleted_at IS NULL AND a.profile_id = ?
+      ORDER BY a.date_time ASC;`,
+      [activeProfileId]
+    );
   },
 
   async getAppointmentById(id: string): Promise<AppointmentWithDetails | null> {
     const rows = await db.query<AppointmentWithDetails>(
-      `
-      SELECT
+      `SELECT
         a.*,
         d.name AS doctor_name,
         d.specialty AS doctor_specialty,
@@ -127,36 +142,37 @@ export const appointmentsRepository = {
         l.address AS location_address,
         p.title AS parent_title
       FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.id AND d.deleted_at IS NULL
-      LEFT JOIN locations l ON a.location_id = l.id AND l.deleted_at IS NULL
-      LEFT JOIN appointments p ON a.parent_appointment_id = p.id AND p.deleted_at IS NULL
-      WHERE a.id = ? AND a.deleted_at IS NULL;
-      `,
+      LEFT JOIN doctors d ON a.doctor_id = d.id
+      LEFT JOIN locations l ON a.location_id = l.id
+      LEFT JOIN appointments p ON a.parent_appointment_id = p.id
+      WHERE a.id = ? AND a.deleted_at IS NULL;`,
       [id]
     );
     return rows[0] ?? null;
   },
 
-  async getNextAppointment(): Promise<AppointmentWithDetails | null> {
+  async getNextAppointment(
+    profileId?: string
+  ): Promise<AppointmentWithDetails | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const now = new Date().toISOString();
     const rows = await db.query<AppointmentWithDetails>(
-      `
-      SELECT
+      `SELECT
         a.*,
         d.name AS doctor_name,
         d.specialty AS doctor_specialty,
         l.name AS location_name,
         l.address AS location_address
       FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.id AND d.deleted_at IS NULL
-      LEFT JOIN locations l ON a.location_id = l.id AND l.deleted_at IS NULL
+      LEFT JOIN doctors d ON a.doctor_id = d.id
+      LEFT JOIN locations l ON a.location_id = l.id
       WHERE a.deleted_at IS NULL
+        AND a.profile_id = ?
         AND a.status = 'agendada'
         AND a.date_time >= ?
       ORDER BY a.date_time ASC
-      LIMIT 1;
-      `,
-      [now]
+      LIMIT 1;`,
+      [activeProfileId, now]
     );
     return rows[0] ?? null;
   },
@@ -172,8 +188,10 @@ export const appointmentsRepository = {
     status?: AppointmentStatus;
     parent_appointment_id?: string | null;
     reminder_minutes?: number | null;
+    profile_id?: string;
   }): Promise<Appointment> {
     const now = nowIso();
+    const activeProfileId = await resolveProfileId(data.profile_id);
     const appointment: Appointment = {
       id: generateId(),
       title: data.title.trim(),
@@ -193,12 +211,13 @@ export const appointmentsRepository = {
 
     await db.run(
       `INSERT INTO appointments (
-        id, title, doctor_id, location_id, date_time, reason, notes,
+        id, profile_id, title, doctor_id, location_id, date_time, reason, notes,
         preparation, status, parent_appointment_id, reminder_minutes,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         appointment.id,
+        activeProfileId,
         appointment.title,
         appointment.doctor_id,
         appointment.location_id,
@@ -214,93 +233,71 @@ export const appointmentsRepository = {
       ]
     );
 
-    const details = await this.getAppointmentById(appointment.id);
-    await notificationService.scheduleAppointmentReminder(
-      details ?? appointment
-    );
-
     return appointment;
   },
 
   async updateAppointment(
     id: string,
-    data: Partial<{
+    data: {
       title: string;
-      doctor_id: string | null;
-      location_id: string | null;
+      doctor_id?: string | null;
+      location_id?: string | null;
       date_time: string;
-      reason: string | null;
-      notes: string | null;
-      preparation: string | null;
+      reason?: string;
+      notes?: string;
+      preparation?: string;
       status: AppointmentStatus;
-      parent_appointment_id: string | null;
-      reminder_minutes: number | null;
-    }>
+      parent_appointment_id?: string | null;
+      reminder_minutes?: number | null;
+    }
   ): Promise<void> {
-    const current = await this.getAppointmentById(id);
-    if (!current) return;
-
-    const nextTitle = data.title !== undefined ? data.title.trim() : current.title;
-    const nextDoctorId = data.doctor_id !== undefined ? data.doctor_id : current.doctor_id;
-    const nextLocationId = data.location_id !== undefined ? data.location_id : current.location_id;
-    const nextDateTime = data.date_time !== undefined ? data.date_time : current.date_time;
-    const nextReason =
-      data.reason !== undefined ? data.reason?.trim() || null : current.reason;
-    const nextNotes =
-      data.notes !== undefined ? data.notes?.trim() || null : current.notes;
-    const nextPreparation =
-      data.preparation !== undefined
-        ? data.preparation?.trim() || null
-        : current.preparation;
-    const nextStatus = data.status !== undefined ? data.status : current.status;
-    const nextParentId =
-      data.parent_appointment_id !== undefined
-        ? data.parent_appointment_id
-        : current.parent_appointment_id;
-    const nextReminderMinutes =
-      data.reminder_minutes !== undefined
-        ? data.reminder_minutes
-        : current.reminder_minutes;
-    const now = nowIso();
-
     await db.run(
-      `UPDATE appointments
-       SET title = ?, doctor_id = ?, location_id = ?, date_time = ?,
-           reason = ?, notes = ?, preparation = ?, status = ?,
-           parent_appointment_id = ?, reminder_minutes = ?, updated_at = ?
-       WHERE id = ? AND deleted_at IS NULL;`,
+      `UPDATE appointments SET
+        title = ?,
+        doctor_id = ?,
+        location_id = ?,
+        date_time = ?,
+        reason = ?,
+        notes = ?,
+        preparation = ?,
+        status = ?,
+        parent_appointment_id = ?,
+        reminder_minutes = ?,
+        updated_at = ?
+      WHERE id = ?;`,
       [
-        nextTitle,
-        nextDoctorId,
-        nextLocationId,
-        nextDateTime,
-        nextReason,
-        nextNotes,
-        nextPreparation,
-        nextStatus,
-        nextParentId,
-        nextReminderMinutes,
-        now,
+        data.title.trim(),
+        data.doctor_id || null,
+        data.location_id || null,
+        data.date_time,
+        data.reason?.trim() || null,
+        data.notes?.trim() || null,
+        data.preparation?.trim() || null,
+        data.status,
+        data.parent_appointment_id || null,
+        data.reminder_minutes ?? null,
+        nowIso(),
         id,
       ]
     );
+  },
 
-    const updated = await this.getAppointmentById(id);
-    if (updated) {
-      await notificationService.scheduleAppointmentReminder(updated);
-    } else {
-      await notificationService.cancelAppointmentReminder(id);
-    }
+  async updateStatus(id: string, status: AppointmentStatus): Promise<void> {
+    await db.run(
+      'UPDATE appointments SET status = ?, updated_at = ? WHERE id = ?;',
+      [status, nowIso(), id]
+    );
+  },
+
+  async deleteAppointment(id: string): Promise<void> {
+    const now = nowIso();
+    await db.run(
+      'UPDATE appointments SET deleted_at = ?, updated_at = ? WHERE id = ?;',
+      [now, now, id]
+    );
   },
 
   async softDeleteAppointment(id: string): Promise<void> {
-    const now = nowIso();
-    await db.run(
-      `UPDATE appointments
-       SET deleted_at = ?, updated_at = ?
-       WHERE id = ? AND deleted_at IS NULL;`,
-      [now, now, id]
-    );
-    await notificationService.cancelAppointmentReminder(id);
+    await this.deleteAppointment(id);
   },
 };

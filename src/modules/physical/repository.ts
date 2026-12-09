@@ -1,5 +1,6 @@
 import { db } from '../../core/database/connection';
 import { generateId, nowIso } from '../../shared/utils/id';
+import { profilesRepository } from '../profile/repository';
 import type {
   BloodPressureEntry,
   HeartRateEntry,
@@ -23,7 +24,10 @@ function mapWeight(row: RawWeightRow): WeightEntry {
   return {
     ...row,
     weight_kg: Number(row.weight_kg),
-    waist_cm: row.waist_cm !== null && row.waist_cm !== undefined ? Number(row.waist_cm) : null,
+    waist_cm:
+      row.waist_cm !== null && row.waist_cm !== undefined
+        ? Number(row.waist_cm)
+        : null,
     measurementsParsed: parseMeasurements(row.other_measurements),
   };
 }
@@ -43,11 +47,17 @@ function mapHr(row: HeartRateEntry): HeartRateEntry {
   };
 }
 
+async function resolveProfileId(profileId?: string): Promise<string> {
+  return profileId || profilesRepository.getActiveProfileId();
+}
+
 export const physicalRepository = {
   // --- PESO E MEDIDAS ---
-  async listWeights(): Promise<WeightEntry[]> {
+  async listWeights(profileId?: string): Promise<WeightEntry[]> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<RawWeightRow>(
-      'SELECT * FROM weight_entries WHERE deleted_at IS NULL ORDER BY recorded_at DESC;'
+      'SELECT * FROM weight_entries WHERE deleted_at IS NULL AND profile_id = ? ORDER BY recorded_at DESC;',
+      [activeProfileId]
     );
     return rows.map(mapWeight);
   },
@@ -66,9 +76,11 @@ export const physicalRepository = {
     other_measurements?: OtherMeasurements;
     recorded_at: string;
     notes?: string;
+    profile_id?: string;
   }): Promise<WeightEntry> {
     const now = nowIso();
     const id = generateId();
+    const activeProfileId = await resolveProfileId(data.profile_id);
     const extra = data.other_measurements ?? {};
     const hasExtra =
       extra.hip_cm !== undefined ||
@@ -78,10 +90,11 @@ export const physicalRepository = {
 
     await db.run(
       `INSERT INTO weight_entries (
-        id, weight_kg, waist_cm, other_measurements, recorded_at, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+        id, profile_id, weight_kg, waist_cm, other_measurements, recorded_at, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         id,
+        activeProfileId,
         data.weight_kg,
         data.waist_cm ?? null,
         extraJson,
@@ -153,9 +166,11 @@ export const physicalRepository = {
   },
 
   // --- PRESSÃO ARTERIAL ---
-  async listBloodPressures(): Promise<BloodPressureEntry[]> {
+  async listBloodPressures(profileId?: string): Promise<BloodPressureEntry[]> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<BloodPressureEntry>(
-      'SELECT * FROM blood_pressure_entries WHERE deleted_at IS NULL ORDER BY recorded_at DESC;'
+      'SELECT * FROM blood_pressure_entries WHERE deleted_at IS NULL AND profile_id = ? ORDER BY recorded_at DESC;',
+      [activeProfileId]
     );
     return rows.map(mapBp);
   },
@@ -173,16 +188,19 @@ export const physicalRepository = {
     diastolic: number;
     recorded_at: string;
     notes?: string;
+    profile_id?: string;
   }): Promise<BloodPressureEntry> {
     const now = nowIso();
     const id = generateId();
+    const activeProfileId = await resolveProfileId(data.profile_id);
 
     await db.run(
       `INSERT INTO blood_pressure_entries (
-        id, systolic, diastolic, recorded_at, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?);`,
+        id, profile_id, systolic, diastolic, recorded_at, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         id,
+        activeProfileId,
         data.systolic,
         data.diastolic,
         data.recorded_at,
@@ -241,9 +259,11 @@ export const physicalRepository = {
   },
 
   // --- FREQUÊNCIA CARDÍACA ---
-  async listHeartRates(): Promise<HeartRateEntry[]> {
+  async listHeartRates(profileId?: string): Promise<HeartRateEntry[]> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<HeartRateEntry>(
-      'SELECT * FROM heart_rate_entries WHERE deleted_at IS NULL ORDER BY recorded_at DESC;'
+      'SELECT * FROM heart_rate_entries WHERE deleted_at IS NULL AND profile_id = ? ORDER BY recorded_at DESC;',
+      [activeProfileId]
     );
     return rows.map(mapHr);
   },
@@ -260,15 +280,25 @@ export const physicalRepository = {
     bpm: number;
     recorded_at: string;
     notes?: string;
+    profile_id?: string;
   }): Promise<HeartRateEntry> {
     const now = nowIso();
     const id = generateId();
+    const activeProfileId = await resolveProfileId(data.profile_id);
 
     await db.run(
       `INSERT INTO heart_rate_entries (
-        id, bpm, recorded_at, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?);`,
-      [id, data.bpm, data.recorded_at, data.notes?.trim() || null, now, now]
+        id, profile_id, bpm, recorded_at, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?);`,
+      [
+        id,
+        activeProfileId,
+        data.bpm,
+        data.recorded_at,
+        data.notes?.trim() || null,
+        now,
+        now,
+      ]
     );
 
     return {

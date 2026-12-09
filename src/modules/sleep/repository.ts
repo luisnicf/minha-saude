@@ -1,5 +1,6 @@
 import { db } from '../../core/database/connection';
 import { generateId, nowIso } from '../../shared/utils/id';
+import { profilesRepository } from '../profile/repository';
 import type { SleepEntry } from './types';
 
 function mapRow(row: SleepEntry): SleepEntry {
@@ -11,21 +12,29 @@ function mapRow(row: SleepEntry): SleepEntry {
   };
 }
 
+async function resolveProfileId(profileId?: string): Promise<string> {
+  return profileId || profilesRepository.getActiveProfileId();
+}
+
 export const sleepRepository = {
-  async listEntries(days?: number): Promise<SleepEntry[]> {
+  async listEntries(days?: number, profileId?: string): Promise<SleepEntry[]> {
+    const activeProfileId = await resolveProfileId(profileId);
     if (days && days > 0) {
-      const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const cutoff = new Date(
+        Date.now() - days * 24 * 60 * 60 * 1000
+      ).toISOString();
       const rows = await db.query<SleepEntry>(
         `SELECT * FROM sleep_entries
-         WHERE deleted_at IS NULL AND sleep_end >= ?
+         WHERE deleted_at IS NULL AND profile_id = ? AND sleep_end >= ?
          ORDER BY sleep_end DESC;`,
-        [cutoff]
+        [activeProfileId, cutoff]
       );
       return rows.map(mapRow);
     }
 
     const rows = await db.query<SleepEntry>(
-      'SELECT * FROM sleep_entries WHERE deleted_at IS NULL ORDER BY sleep_end DESC;'
+      'SELECT * FROM sleep_entries WHERE deleted_at IS NULL AND profile_id = ? ORDER BY sleep_end DESC;',
+      [activeProfileId]
     );
     return rows.map(mapRow);
   },
@@ -38,9 +47,11 @@ export const sleepRepository = {
     return rows[0] ? mapRow(rows[0]) : null;
   },
 
-  async getLatestEntry(): Promise<SleepEntry | null> {
+  async getLatestEntry(profileId?: string): Promise<SleepEntry | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<SleepEntry>(
-      'SELECT * FROM sleep_entries WHERE deleted_at IS NULL ORDER BY sleep_end DESC LIMIT 1;'
+      'SELECT * FROM sleep_entries WHERE deleted_at IS NULL AND profile_id = ? ORDER BY sleep_end DESC LIMIT 1;',
+      [activeProfileId]
     );
     return rows[0] ? mapRow(rows[0]) : null;
   },
@@ -53,17 +64,20 @@ export const sleepRepository = {
     awakenings_count: number;
     wake_feeling?: string;
     notes?: string;
+    profile_id?: string;
   }): Promise<SleepEntry> {
     const now = nowIso();
     const id = generateId();
+    const activeProfileId = await resolveProfileId(data.profile_id);
 
     await db.run(
       `INSERT INTO sleep_entries (
-        id, sleep_start, sleep_end, duration_minutes, quality,
+        id, profile_id, sleep_start, sleep_end, duration_minutes, quality,
         awakenings_count, wake_feeling, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         id,
+        activeProfileId,
         data.sleep_start,
         data.sleep_end,
         data.duration_minutes,

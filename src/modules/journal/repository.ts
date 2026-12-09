@@ -1,6 +1,7 @@
 import { db } from '../../core/database/connection';
 import { generateId, nowIso } from '../../shared/utils/id';
 import { getMoodMeta, type MoodLevel } from '../mood/types';
+import { profilesRepository } from '../profile/repository';
 import type { JournalEntry } from './types';
 
 interface RawJournalRow {
@@ -42,30 +43,34 @@ function mapRow(row: RawJournalRow): JournalEntry {
   };
 }
 
+async function resolveProfileId(profileId?: string): Promise<string> {
+  return profileId || profilesRepository.getActiveProfileId();
+}
+
 export const journalRepository = {
-  async listEntries(): Promise<JournalEntry[]> {
-    const rows = await db.query<RawJournalRow>(`
-      SELECT
+  async listEntries(profileId?: string): Promise<JournalEntry[]> {
+    const activeProfileId = await resolveProfileId(profileId);
+    const rows = await db.query<RawJournalRow>(
+      `SELECT
         j.*,
         m.mood AS mood_value
       FROM journal_entries j
       LEFT JOIN mood_entries m ON j.mood_entry_id = m.id AND m.deleted_at IS NULL
-      WHERE j.deleted_at IS NULL
-      ORDER BY j.recorded_at DESC;
-    `);
+      WHERE j.deleted_at IS NULL AND j.profile_id = ?
+      ORDER BY j.recorded_at DESC;`,
+      [activeProfileId]
+    );
     return rows.map(mapRow);
   },
 
   async getById(id: string): Promise<JournalEntry | null> {
     const rows = await db.query<RawJournalRow>(
-      `
-      SELECT
+      `SELECT
         j.*,
         m.mood AS mood_value
       FROM journal_entries j
       LEFT JOIN mood_entries m ON j.mood_entry_id = m.id AND m.deleted_at IS NULL
-      WHERE j.id = ? AND j.deleted_at IS NULL;
-      `,
+      WHERE j.id = ? AND j.deleted_at IS NULL;`,
       [id]
     );
     return rows[0] ? mapRow(rows[0]) : null;
@@ -77,17 +82,20 @@ export const journalRepository = {
     recorded_at: string;
     tags: string[];
     mood_entry_id?: string | null;
+    profile_id?: string;
   }): Promise<JournalEntry> {
     const now = nowIso();
     const id = generateId();
+    const activeProfileId = await resolveProfileId(data.profile_id);
     const tagsJson = data.tags.length > 0 ? JSON.stringify(data.tags) : null;
 
     await db.run(
       `INSERT INTO journal_entries (
-        id, title, content, recorded_at, tags, mood_entry_id, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+        id, profile_id, title, content, recorded_at, tags, mood_entry_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         id,
+        activeProfileId,
         data.title.trim(),
         data.content.trim(),
         data.recorded_at,

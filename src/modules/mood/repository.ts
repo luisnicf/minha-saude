@@ -1,5 +1,6 @@
 import { db } from '../../core/database/connection';
 import { generateId, nowIso } from '../../shared/utils/id';
+import { profilesRepository } from '../profile/repository';
 import type { MoodEntry, MoodLevel, ThoughtSpeed } from './types';
 
 type RawMoodRow = Omit<MoodEntry, 'tagsList'>;
@@ -25,21 +26,29 @@ function mapRow(row: RawMoodRow): MoodEntry {
   };
 }
 
+async function resolveProfileId(profileId?: string): Promise<string> {
+  return profileId || profilesRepository.getActiveProfileId();
+}
+
 export const moodRepository = {
-  async listEntries(days?: number): Promise<MoodEntry[]> {
+  async listEntries(days?: number, profileId?: string): Promise<MoodEntry[]> {
+    const activeProfileId = await resolveProfileId(profileId);
     if (days && days > 0) {
-      const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+      const cutoff = new Date(
+        Date.now() - days * 24 * 60 * 60 * 1000
+      ).toISOString();
       const rows = await db.query<RawMoodRow>(
         `SELECT * FROM mood_entries
-         WHERE deleted_at IS NULL AND recorded_at >= ?
+         WHERE deleted_at IS NULL AND profile_id = ? AND recorded_at >= ?
          ORDER BY recorded_at DESC;`,
-        [cutoff]
+        [activeProfileId, cutoff]
       );
       return rows.map(mapRow);
     }
 
     const rows = await db.query<RawMoodRow>(
-      'SELECT * FROM mood_entries WHERE deleted_at IS NULL ORDER BY recorded_at DESC;'
+      'SELECT * FROM mood_entries WHERE deleted_at IS NULL AND profile_id = ? ORDER BY recorded_at DESC;',
+      [activeProfileId]
     );
     return rows.map(mapRow);
   },
@@ -52,9 +61,11 @@ export const moodRepository = {
     return rows[0] ? mapRow(rows[0]) : null;
   },
 
-  async getLatestEntry(): Promise<MoodEntry | null> {
+  async getLatestEntry(profileId?: string): Promise<MoodEntry | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<RawMoodRow>(
-      'SELECT * FROM mood_entries WHERE deleted_at IS NULL ORDER BY recorded_at DESC LIMIT 1;'
+      'SELECT * FROM mood_entries WHERE deleted_at IS NULL AND profile_id = ? ORDER BY recorded_at DESC LIMIT 1;',
+      [activeProfileId]
     );
     return rows[0] ? mapRow(rows[0]) : null;
   },
@@ -70,18 +81,21 @@ export const moodRepository = {
     events?: string;
     notes?: string;
     tags: string[];
+    profile_id?: string;
   }): Promise<MoodEntry> {
     const now = nowIso();
     const id = generateId();
+    const activeProfileId = await resolveProfileId(data.profile_id);
     const tagsJson = data.tags.length > 0 ? JSON.stringify(data.tags) : null;
 
     await db.run(
       `INSERT INTO mood_entries (
-        id, recorded_at, mood, energy, anxiety, irritability,
+        id, profile_id, recorded_at, mood, energy, anxiety, irritability,
         thoughts, impulsivity, events, notes, tags, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         id,
+        activeProfileId,
         data.recorded_at,
         data.mood,
         data.energy,

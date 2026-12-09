@@ -15,7 +15,9 @@ import {
   Plus,
   Smile,
   Sparkles,
+  UserCircle2,
 } from 'lucide-react';
+import { useProfile } from '../profile/ProfileProvider';
 import { appointmentsRepository } from '../appointments/repository';
 import type { AppointmentWithDetails } from '../appointments/types';
 import { moodRepository } from '../mood/repository';
@@ -28,6 +30,8 @@ import { journalRepository } from '../journal/repository';
 import type { JournalEntry } from '../journal/types';
 
 export function DashboardPage() {
+  const { activeProfile, activeProfileId } = useProfile();
+
   const [loading, setLoading] = useState(true);
   const [nextAppointment, setNextAppointment] =
     useState<AppointmentWithDetails | null>(null);
@@ -40,11 +44,11 @@ export function DashboardPage() {
     setLoading(true);
     try {
       const [appt, mood, sleep, doses, journal] = await Promise.all([
-        appointmentsRepository.getNextAppointment(),
-        moodRepository.getLatestEntry(),
-        sleepRepository.getLatestEntry(),
-        medicationsRepository.getTodayDoses(),
-        journalRepository.listEntries(),
+        appointmentsRepository.getNextAppointment(activeProfileId),
+        moodRepository.getLatestEntry(activeProfileId),
+        sleepRepository.getLatestEntry(activeProfileId),
+        medicationsRepository.getTodayDoses(activeProfileId),
+        journalRepository.listEntries(activeProfileId),
       ]);
       setNextAppointment(appt);
       setLatestMood(mood);
@@ -56,7 +60,7 @@ export function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeProfileId]);
 
   useEffect(() => {
     void loadDashboard();
@@ -72,11 +76,24 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6 px-5 pt-4 pb-24">
-      {/* Cabeçalho acolhedor */}
-      <header className="space-y-1">
-        <p className="text-xs font-semibold capitalize text-primary">
-          {todayLabel}
-        </p>
+      <header className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-xs font-semibold capitalize text-primary">
+            {todayLabel}
+          </p>
+
+          <Link
+            to="/perfil"
+            aria-label="Trocar ou gerenciar perfil"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-tint-sage px-3 py-1 text-xs font-semibold text-primary transition-colors hover:bg-surface-container"
+          >
+            <UserCircle2 className="h-4 w-4" aria-hidden="true" />
+            <span className="max-w-[140px] truncate">
+              {activeProfile?.name ?? 'Meu perfil'}
+            </span>
+          </Link>
+        </div>
+
         <h1 className="font-display text-2xl text-on-surface">
           Olá, como está sua rotina hoje?
         </h1>
@@ -85,8 +102,10 @@ export function DashboardPage() {
         </p>
       </header>
 
-      {/* Atalhos rápidos */}
-      <section aria-label="Atalhos de registro" className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <section
+        aria-label="Atalhos de registro"
+        className="grid grid-cols-2 gap-3 sm:grid-cols-4"
+      >
         <Link
           to="/humor/novo"
           className="flex min-h-[48px] items-center gap-2.5 rounded-xl bg-surface-container-low p-3 text-xs font-semibold text-on-surface shadow-soft transition-colors hover:bg-surface-container"
@@ -139,7 +158,6 @@ export function DashboardPage() {
         </div>
       ) : (
         <>
-          {/* Doses de hoje */}
           <section
             aria-label="Medicamentos de hoje"
             className="rounded-xl bg-surface-container-low p-4 shadow-soft"
@@ -187,7 +205,7 @@ export function DashboardPage() {
                           {dose.medication.dosage}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex shrink-0 items-center gap-2">
                         <span className="font-tabular font-semibold text-on-surface">
                           {dose.time}
                         </span>
@@ -209,7 +227,6 @@ export function DashboardPage() {
             )}
           </section>
 
-          {/* Próxima consulta */}
           <section
             aria-label="Próxima consulta"
             className="rounded-xl bg-surface-container-low p-4 shadow-soft"
@@ -245,7 +262,7 @@ export function DashboardPage() {
                 </p>
                 <div className="mt-1.5 flex flex-wrap gap-3 text-xs text-on-surface-variant font-tabular">
                   <span>
-                    {format(parseISO(nextAppointment.date_time), "dd/MM/yyyy", {
+                    {format(parseISO(nextAppointment.date_time), 'dd/MM/yyyy', {
                       locale: ptBR,
                     })}
                   </span>
@@ -280,7 +297,6 @@ export function DashboardPage() {
             )}
           </section>
 
-          {/* Humor e Sono recentes */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <section
               aria-label="Último registro de humor"
@@ -360,7 +376,6 @@ export function DashboardPage() {
             </section>
           </div>
 
-          {/* Diário recente + Saúde física */}
           <section
             aria-label="Anotações recentes do diário"
             className="rounded-xl bg-surface-container-low p-4 shadow-soft"

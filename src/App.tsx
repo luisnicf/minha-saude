@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { db } from './core/database/connection';
+import { AppLockProvider } from './core/security/appLockProvider';
 import { AppShell } from './shared/components/AppShell';
+import { AppLockOverlay } from './shared/components/AppLockOverlay';
 import { ThemeProvider } from './shared/theme/ThemeProvider';
+import { ProfileProvider } from './modules/profile/ProfileProvider';
 import { DashboardPage } from './modules/dashboard/DashboardPage';
 import { MinhaSaudePage } from './modules/health/MinhaSaudePage';
+import { SpecializedModuleView } from './modules/specialized/SpecializedModuleViews';
 import { EvolucaoPage } from './modules/evolution/EvolucaoPage';
 import { PerfilPage } from './modules/profile/PerfilPage';
 import { AppointmentsPage } from './modules/appointments/AppointmentsPage';
@@ -85,53 +89,72 @@ export function App() {
 
   return (
     <ThemeProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<AppShell />}>
-            <Route index element={<DashboardPage />} />
-            <Route path="minha-saude" element={<MinhaSaudePage />} />
-            <Route path="evolucao" element={<EvolucaoPage />} />
-            <Route path="perfil" element={<PerfilPage />} />
+      <AppLockProvider>
+        <ProfileProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route path="/" element={<AppShell />}>
+                <Route index element={<DashboardPage />} />
+                <Route path="minha-saude" element={<MinhaSaudePage />} />
+                <Route
+                  path="minha-saude/saude-infantil"
+                  element={<SpecializedModuleView moduleSlug="saude-infantil" />}
+                />
+                <Route
+                  path="minha-saude/saude-idoso"
+                  element={<SpecializedModuleView moduleSlug="saude-idoso" />}
+                />
+                <Route
+                  path="minha-saude/saude-feminina-masculina"
+                  element={
+                    <SpecializedModuleView moduleSlug="saude-feminina-masculina" />
+                  }
+                />
+                <Route path="evolucao" element={<EvolucaoPage />} />
+                <Route path="perfil" element={<PerfilPage />} />
 
-            <Route path="agenda" element={<AppointmentsPage />} />
-            <Route path="agenda/novo" element={<AppointmentFormPage />} />
-            <Route path="agenda/:id/editar" element={<AppointmentFormPage />} />
+                <Route path="agenda" element={<AppointmentsPage />} />
+                <Route path="agenda/novo" element={<AppointmentFormPage />} />
+                <Route path="agenda/:id/editar" element={<AppointmentFormPage />} />
 
-            <Route path="humor" element={<MoodPage />} />
-            <Route path="humor/novo" element={<MoodFormPage />} />
-            <Route path="humor/:id/editar" element={<MoodFormPage />} />
+                <Route path="humor" element={<MoodPage />} />
+                <Route path="humor/novo" element={<MoodFormPage />} />
+                <Route path="humor/:id/editar" element={<MoodFormPage />} />
 
-            <Route path="sono" element={<SleepPage />} />
-            <Route path="sono/novo" element={<SleepFormPage />} />
-            <Route path="sono/:id/editar" element={<SleepFormPage />} />
+                <Route path="sono" element={<SleepPage />} />
+                <Route path="sono/novo" element={<SleepFormPage />} />
+                <Route path="sono/:id/editar" element={<SleepFormPage />} />
 
-            <Route path="diario" element={<JournalPage />} />
-            <Route path="diario/novo" element={<JournalFormPage />} />
-            <Route path="diario/:id/editar" element={<JournalFormPage />} />
+                <Route path="diario" element={<JournalPage />} />
+                <Route path="diario/novo" element={<JournalFormPage />} />
+                <Route path="diario/:id/editar" element={<JournalFormPage />} />
 
-            <Route path="medicamentos" element={<MedicationsPage />} />
-            <Route path="medicamentos/novo" element={<MedicationFormPage />} />
-            <Route path="medicamentos/:id/editar" element={<MedicationFormPage />} />
+                <Route path="medicamentos" element={<MedicationsPage />} />
+                <Route path="medicamentos/novo" element={<MedicationFormPage />} />
+                <Route path="medicamentos/:id/editar" element={<MedicationFormPage />} />
 
-            <Route path="saude-fisica" element={<PhysicalPage />} />
-            <Route path="saude-fisica/novo" element={<PhysicalFormPage />} />
-            <Route path="saude-fisica/:id/editar" element={<PhysicalFormPage />} />
+                <Route path="saude-fisica" element={<PhysicalPage />} />
+                <Route path="saude-fisica/novo" element={<PhysicalFormPage />} />
+                <Route path="saude-fisica/:id/editar" element={<PhysicalFormPage />} />
 
-            <Route path="exames" element={<ExamsPage />} />
-            <Route path="exames/novo" element={<ExamFormPage />} />
-            <Route path="exames/:id/editar" element={<ExamFormPage />} />
+                <Route path="exames" element={<ExamsPage />} />
+                <Route path="exames/novo" element={<ExamFormPage />} />
+                <Route path="exames/:id/editar" element={<ExamFormPage />} />
 
-            <Route path="historico" element={<TimelinePage />} />
-            <Route path="configuracoes" element={<SettingsPage />} />
-            <Route
-              path="configuracoes/resumo-consulta"
-              element={<ConsultationSummaryPage />}
-            />
+                <Route path="historico" element={<TimelinePage />} />
+                <Route path="configuracoes" element={<SettingsPage />} />
+                <Route
+                  path="configuracoes/resumo-consulta"
+                  element={<ConsultationSummaryPage />}
+                />
 
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        </Routes>
-      </BrowserRouter>
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Route>
+            </Routes>
+          </BrowserRouter>
+          <AppLockOverlay />
+        </ProfileProvider>
+      </AppLockProvider>
     </ThemeProvider>
   );
 }
