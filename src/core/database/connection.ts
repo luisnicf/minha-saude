@@ -85,16 +85,18 @@ class DatabaseService {
     if (this.nativeDb || this.webDb) return;
     if (this.initPromise) return this.initPromise;
 
-    const promise = this._connectAndMigrate().catch((error) => {
-      this.nativeDb = null;
-      this.webDb = null;
-      this.transactionActive = false;
-      throw error;
-    }).finally(() => {
-      if (this.initPromise === promise) {
-        this.initPromise = null;
-      }
-    });
+    const promise = this._connectAndMigrate()
+      .catch((error) => {
+        this.nativeDb = null;
+        this.webDb = null;
+        this.transactionActive = false;
+        throw error;
+      })
+      .finally(() => {
+        if (this.initPromise === promise) {
+          this.initPromise = null;
+        }
+      });
 
     this.initPromise = promise;
     return this.initPromise;
@@ -122,7 +124,7 @@ class DatabaseService {
       if (!isOpen.result) {
         await this.nativeDb.open();
       }
-      await this.nativeDb.execute('PRAGMA foreign_keys = ON;');
+      await this.executeRaw('PRAGMA foreign_keys = ON;', false);
     } else {
       const SQL = await initSqlJs({
         locateFile: () => '/assets/sql-wasm.wasm',
@@ -136,9 +138,17 @@ class DatabaseService {
     await this.persistWebStore();
   }
 
-  private async executeRaw(sql: string): Promise<void> {
+  private resolveNativeTransactionFlag(useTransaction?: boolean): boolean {
+    if (this.transactionActive) {
+      return false;
+    }
+    return useTransaction ?? false;
+  }
+
+  private async executeRaw(sql: string, useTransaction?: boolean): Promise<void> {
     if (this.isNative) {
-      await this.nativeDb!.execute(sql);
+      const txFlag = this.resolveNativeTransactionFlag(useTransaction);
+      await this.nativeDb!.execute(sql, txFlag);
     } else {
       this.webDb!.exec(sql);
     }
@@ -174,7 +184,7 @@ class DatabaseService {
         this.webDb!.exec('ROLLBACK;');
       }
     } catch {
-      // Evita mascarar o erro original caso a transação já tenha sido encerrada pelo driver
+      // Evita mascarar o erro original caso a transação já tenha sido encerrada
     } finally {
       this.transactionActive = false;
     }
@@ -204,13 +214,16 @@ class DatabaseService {
   }
 
   private async runMigrations(): Promise<void> {
-    await this.executeRaw(`
+    await this.executeRaw(
+      `
       CREATE TABLE IF NOT EXISTS schema_migrations (
         version INTEGER PRIMARY KEY,
         name TEXT NOT NULL,
         applied_at TEXT NOT NULL
       );
-    `);
+    `,
+      false
+    );
 
     const appliedRows = await this.queryRaw<{ version: number }>(
       'SELECT version FROM schema_migrations;'
@@ -224,11 +237,12 @@ class DatabaseService {
 
       await this.runInExclusiveTransaction(async () => {
         for (const sql of migration.statements) {
-          await this.executeRaw(sql);
+          await this.executeRaw(sql, false);
         }
         await this.runRaw(
           'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?);',
-          [migration.version, migration.name, new Date().toISOString()]
+          [migration.version, migration.name, new Date().toISOString()],
+          false
         );
       });
     }
@@ -253,10 +267,15 @@ class DatabaseService {
     return rows;
   }
 
-  private async runRaw(sql: string, params: unknown[] = []): Promise<void> {
+  private async runRaw(
+    sql: string,
+    params: unknown[] = [],
+    useTransaction?: boolean
+  ): Promise<void> {
     const cleanParams = sanitizeParams(params);
     if (this.isNative) {
-      await this.nativeDb!.run(sql, cleanParams);
+      const txFlag = this.resolveNativeTransactionFlag(useTransaction);
+      await this.nativeDb!.run(sql, cleanParams, txFlag);
     } else {
       this.webDb!.run(sql, cleanParams);
     }
@@ -272,7 +291,7 @@ class DatabaseService {
 
   public async run(sql: string, params: unknown[] = []): Promise<void> {
     await this.initialize();
-    await this.runRaw(sql, params);
+    await this.runRaw(sql, params, !this.transactionActive);
     if (!this.transactionActive) {
       await this.persistWebStore();
     }
