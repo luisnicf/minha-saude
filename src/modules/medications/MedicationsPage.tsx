@@ -1,18 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
-  Plus,
-  Pill,
-  Check,
+  CheckCircle2,
   Clock,
-  XCircle,
   Edit3,
+  History,
+  PauseCircle,
+  Pill,
+  Plus,
   Trash2,
-  Power,
-  Info,
-  Stethoscope,
 } from 'lucide-react';
 import { medicationsRepository } from './repository';
 import type {
@@ -22,396 +20,381 @@ import type {
   TodayDoseItem,
 } from './types';
 
-const LOG_STATUS_META: Record<
-  MedicationLogStatus,
-  { label: string; badgeClass: string }
-> = {
-  tomado: {
-    label: 'Tomado',
-    badgeClass: 'bg-sage-50 text-sage-600 dark:bg-sage-600/20 dark:text-sage-100',
-  },
-  adiado: {
-    label: 'Adiado (15m)',
-    badgeClass: 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-200',
-  },
-  ignorado: {
-    label: 'Ignorado',
-    badgeClass: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
-  },
-};
-
-export const MedicationsPage: React.FC = () => {
-  const [tab, setTab] = useState<'hoje' | 'lista' | 'historico'>('hoje');
-  const [todayDoses, setTodayDoses] = useState<TodayDoseItem[]>([]);
+export function MedicationsPage() {
   const [medications, setMedications] = useState<Medication[]>([]);
+  const [todayDoses, setTodayDoses] = useState<TodayDoseItem[]>([]);
   const [logs, setLogs] = useState<MedicationLog[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'today' | 'list' | 'history'>('today');
   const [deleteTarget, setDeleteTarget] = useState<Medication | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const loadAll = async () => {
-    const [dosesData, medsData, logsData] = await Promise.all([
-      medicationsRepository.getTodayDoses(),
-      medicationsRepository.listMedications(),
-      medicationsRepository.listLogs(60),
-    ]);
-    setTodayDoses(dosesData);
-    setMedications(medsData);
-    setLogs(logsData);
-  };
-
-  useEffect(() => {
-    loadAll();
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [medList, doses, logList] = await Promise.all([
+        medicationsRepository.listMedications(),
+        medicationsRepository.getTodayDoses(),
+        medicationsRepository.listLogs(),
+      ]);
+      setMedications(medList);
+      setTodayDoses(doses);
+      setLogs(logList);
+    } catch (error) {
+      console.error('Erro ao carregar medicamentos:', error);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const handleDoseAction = async (
-    dose: TodayDoseItem,
-    status: MedicationLogStatus
-  ) => {
-    await medicationsRepository.logDose({
-      medication: dose.medication,
-      scheduled_for: dose.scheduledForIso,
-      status,
-    });
-    loadAll();
-  };
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
 
-  const handleToggleActive = async (med: Medication) => {
-    await medicationsRepository.toggleActive(med.id, !med.is_active);
-    loadAll();
-  };
+  async function handleLogDose(dose: TodayDoseItem, status: MedicationLogStatus) {
+    try {
+      await medicationsRepository.logDose({
+        medication: dose.medication,
+        scheduled_for: dose.scheduledForIso,
+        status,
+      });
+      await loadAll();
+    } catch (error) {
+      console.error('Erro ao registrar dose:', error);
+    }
+  }
 
-  const handleConfirmDelete = async () => {
+  async function handleConfirmDelete() {
     if (!deleteTarget) return;
-    await medicationsRepository.delete(deleteTarget.id);
-    setDeleteTarget(null);
-    loadAll();
-  };
+    setDeleting(true);
+    try {
+      await medicationsRepository.delete(deleteTarget.id);
+      setDeleteTarget(null);
+      await loadAll();
+    } catch (error) {
+      console.error('Erro ao remover medicamento:', error);
+    } finally {
+      setDeleting(false);
+    }
+  }
 
-  const takenCount = todayDoses.filter((d) => d.log?.status === 'tomado').length;
+  const takenCount = useMemo(
+    () => todayDoses.filter((d) => d.log?.status === 'tomado').length,
+    [todayDoses]
+  );
 
   return (
-    <div className="space-y-4 pb-6">
-      <header className="flex items-center justify-between">
+    <div className="space-y-5 px-5 pt-4 pb-24">
+      <header className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+          <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+            Rotina terapêutica
+          </p>
+          <h1 className="font-display text-2xl text-on-surface">
             Medicamentos
           </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Horários, doses e histórico de uso
-          </p>
         </div>
+
         <Link
           to="/medicamentos/novo"
-          className="flex items-center gap-1.5 rounded-2xl bg-petrol-700 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-petrol-800 active:scale-95"
+          className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container"
         >
-          <Plus className="h-4 w-4" /> Adicionar
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span>Novo item</span>
         </Link>
       </header>
 
-      {/* Abas */}
-      <div className="grid grid-cols-3 gap-1.5 rounded-2xl bg-slate-200/70 p-1 dark:bg-slate-900">
-        {[
-          { key: 'hoje', label: `Hoje (${takenCount}/${todayDoses.length})` },
-          { key: 'lista', label: `Cadastrados (${medications.length})` },
-          { key: 'historico', label: 'Histórico' },
-        ].map((item) => (
-          <button
-            key={item.key}
-            onClick={() => setTab(item.key as 'hoje' | 'lista' | 'historico')}
-            className={`rounded-xl py-2 text-xs font-semibold transition ${
-              tab === item.key
-                ? 'bg-white text-petrol-700 shadow-xs dark:bg-slate-800 dark:text-petrol-100'
-                : 'text-slate-500'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div
+        role="tablist"
+        aria-label="Seções de medicamentos"
+        className="flex gap-2 overflow-x-auto pb-1"
+      >
+        {(
+          [
+            { id: 'today', label: 'Doses de hoje', icon: Clock },
+            { id: 'list', label: 'Cadastrados', icon: Pill },
+            { id: 'history', label: 'Histórico', icon: History },
+          ] as const
+        ).map((tab) => {
+          const IconComp = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
+                active
+                  ? 'bg-primary text-primary-foreground'
+                  : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'
+              }`}
+            >
+              <IconComp className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* ABA 1: DOSES DE HOJE */}
-      {tab === 'hoje' && (
-        <>
+      {loading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-24 animate-pulse rounded-xl bg-surface-container-low"
+            />
+          ))}
+        </div>
+      ) : activeTab === 'today' ? (
+        <section aria-label="Doses programadas para hoje" className="space-y-3">
+          <div className="rounded-xl bg-surface-container-low p-4 shadow-soft">
+            <p className="text-xs font-semibold text-on-surface-variant">
+              Progresso do dia
+            </p>
+            <p className="mt-1 font-display text-xl text-on-surface font-tabular">
+              {todayDoses.length === 0
+                ? 'Nenhuma dose programada'
+                : `${takenCount} de ${todayDoses.length} doses registradas`}
+            </p>
+          </div>
+
           {todayDoses.length === 0 ? (
-            <div className="rounded-card bg-white p-8 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-              <Pill className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-700" />
-              <p className="mt-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
-                Nenhuma dose programada para hoje
+            <div className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
+              <p className="text-sm text-on-surface-variant">
+                Nenhuma dose ativa programada para hoje.
               </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Cadastre seus medicamentos e horários para acompanhar cada tomada.
-              </p>
+              <Link
+                to="/medicamentos/novo"
+                className="mt-4 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Cadastrar medicamento</span>
+              </Link>
             </div>
           ) : (
-            <div className="space-y-3">
+            <ul className="space-y-3">
               {todayDoses.map((dose) => {
-                const status = dose.log?.status;
-                const badge = status ? LOG_STATUS_META[status] : null;
-
+                const status = dose.log?.status ?? null;
                 return (
-                  <article
+                  <li
                     key={dose.slotKey}
-                    className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800"
+                    className="rounded-xl bg-surface-container-low p-4 shadow-soft"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-lg bg-petrol-50 px-2.5 py-0.5 text-xs font-bold text-petrol-700 dark:bg-petrol-900/50 dark:text-petrol-100">
-                            {dose.time}
-                          </span>
-                          {badge && (
-                            <span
-                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.badgeClass}`}
-                            >
-                              {badge.label}
-                            </span>
-                          )}
-                        </div>
-                        <h2 className="mt-1.5 text-base font-bold text-slate-900 dark:text-white">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-tint-sage px-2.5 py-0.5 text-xs font-semibold text-primary font-tabular">
+                          <Clock className="h-3 w-3" aria-hidden="true" />
+                          {dose.time}
+                        </span>
+                        <h2 className="mt-1.5 text-base font-semibold text-on-surface">
                           {dose.medication.name}
                         </h2>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-on-surface-variant">
                           {dose.medication.dosage}
                           {dose.medication.presentation
                             ? ` • ${dose.medication.presentation}`
                             : ''}
                         </p>
                       </div>
+
+                      {status && (
+                        <span
+                          className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                            status === 'tomado'
+                              ? 'bg-tint-sage text-success'
+                              : status === 'adiado'
+                                ? 'bg-tint-lavender text-secondary'
+                                : 'bg-tint-coral text-coral'
+                          }`}
+                        >
+                          {status === 'tomado'
+                            ? 'Tomado'
+                            : status === 'adiado'
+                              ? 'Adiado'
+                              : 'Ignorado'}
+                        </span>
+                      )}
                     </div>
 
-                    {dose.medication.notes && (
-                      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                        {dose.medication.notes}
-                      </p>
-                    )}
-
-                    {/* Botões rápidos de ação */}
-                    <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    <div className="mt-3 flex flex-wrap gap-2">
                       <button
                         type="button"
-                        onClick={() => handleDoseAction(dose, 'tomado')}
-                        className={`flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-semibold transition ${
-                          status === 'tomado'
-                            ? 'bg-sage-600 text-white'
-                            : 'bg-sage-50 text-sage-600 hover:bg-sage-100 dark:bg-sage-600/20 dark:text-sage-100'
-                        }`}
+                        onClick={() => void handleLogDose(dose, 'tomado')}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-container"
                       >
-                        <Check className="h-3.5 w-3.5" /> Tomar
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                        <span>Registrar dose</span>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => handleDoseAction(dose, 'adiado')}
-                        className={`flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-semibold transition ${
-                          status === 'adiado'
-                            ? 'bg-amber-500 text-white'
-                            : 'bg-amber-50 text-amber-700 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-200'
-                        }`}
+                        onClick={() => void handleLogDose(dose, 'adiado')}
+                        className="inline-flex min-h-[44px] items-center rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-on-surface transition-colors hover:bg-surface-container-high"
                       >
-                        <Clock className="h-3.5 w-3.5" /> Adiar 15m
+                        Adiar
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => handleDoseAction(dose, 'ignorado')}
-                        className={`flex items-center justify-center gap-1 rounded-xl py-2 text-xs font-semibold transition ${
-                          status === 'ignorado'
-                            ? 'bg-slate-600 text-white'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
-                        }`}
+                        onClick={() => void handleLogDose(dose, 'ignorado')}
+                        className="inline-flex min-h-[44px] items-center rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-on-surface-variant transition-colors hover:bg-surface-container-high"
                       >
-                        <XCircle className="h-3.5 w-3.5" /> Ignorar
+                        Ignorar
                       </button>
                     </div>
-                  </article>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
-        </>
-      )}
-
-      {/* ABA 2: LISTA DE MEDICAMENTOS CADASTRADOS */}
-      {tab === 'lista' && (
-        <>
-          {medications.length === 0 ? (
-            <div className="rounded-card bg-white p-8 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-              <Pill className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-700" />
-              <p className="mt-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
-                Nenhum medicamento cadastrado
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Toque em "Adicionar" para registrar seu primeiro medicamento.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {medications.map((med) => (
-                <article
-                  key={med.id}
-                  className={`rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800 ${
-                    !med.is_active ? 'opacity-70' : ''
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
+        </section>
+      ) : activeTab === 'list' ? (
+        medications.length === 0 ? (
+          <section className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
+            <p className="text-sm text-on-surface-variant">
+              Nenhum medicamento cadastrado até o momento.
+            </p>
+          </section>
+        ) : (
+          <ul className="space-y-3">
+            {medications.map((med) => (
+              <li
+                key={med.id}
+                className="rounded-xl bg-surface-container-low p-4 shadow-soft"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
-                        className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                           med.is_active
-                            ? 'bg-sage-50 text-sage-600 dark:bg-sage-600/20 dark:text-sage-100'
-                            : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                            ? 'bg-tint-sage text-primary'
+                            : 'bg-surface-container text-on-surface-variant'
                         }`}
                       >
-                        {med.is_active ? 'Ativo' : 'Pausado / Finalizado'}
+                        {med.is_active ? (
+                          'Ativo'
+                        ) : (
+                          <>
+                            <PauseCircle className="h-3 w-3" aria-hidden="true" />
+                            Pausado
+                          </>
+                        )}
                       </span>
-                      <h2 className="mt-1.5 text-base font-bold text-slate-900 dark:text-white">
-                        {med.name}
-                      </h2>
-                      <p className="text-xs text-slate-500">
-                        {med.dosage}
-                        {med.presentation ? ` • ${med.presentation}` : ''}
-                        {med.route ? ` • ${med.route}` : ''}
-                      </p>
+                      <span className="text-xs text-on-surface-variant">
+                        {med.frequency}
+                      </span>
                     </div>
+
+                    <h2 className="mt-1.5 text-base font-semibold text-on-surface">
+                      {med.name}
+                    </h2>
+                    <p className="text-xs text-on-surface-variant">
+                      {med.dosage}
+                      {med.route ? ` • Via ${med.route}` : ''}
+                    </p>
                   </div>
 
-                  <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
-                    <strong>Frequência:</strong> {med.frequency}
-                  </p>
-
-                  {med.schedulesList.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {med.schedulesList.map((time) => (
-                        <span
-                          key={time}
-                          className="rounded-lg bg-petrol-50 px-2.5 py-1 text-xs font-semibold text-petrol-700 dark:bg-petrol-900/40 dark:text-petrol-100"
-                        >
-                          {time}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {med.doctor_name && (
-                    <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
-                      <Stethoscope className="h-3.5 w-3.5 text-petrol-600" />
-                      Prescrito por: {med.doctor_name}
-                    </p>
-                  )}
-
-                  <div className="mt-3.5 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Link
+                      to={`/medicamentos/${med.id}/editar`}
+                      aria-label={`Editar medicamento ${med.name}`}
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                    >
+                      <Edit3 className="h-4 w-4" aria-hidden="true" />
+                    </Link>
                     <button
                       type="button"
-                      onClick={() => handleToggleActive(med)}
-                      className="flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-petrol-700 dark:text-slate-300"
+                      onClick={() => setDeleteTarget(med)}
+                      aria-label={`Excluir medicamento ${med.name}`}
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-tint-coral hover:text-coral"
                     >
-                      <Power className="h-3.5 w-3.5" />
-                      {med.is_active ? 'Pausar uso' : 'Reativar'}
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
-
-                    <div className="flex items-center gap-3">
-                      <Link
-                        to={`/medicamentos/editar/${med.id}`}
-                        aria-label="Editar medicamento"
-                        className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                      >
-                        <Edit3 className="h-4 w-4" />
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(med)}
-                        aria-label="Excluir medicamento"
-                        className="text-slate-400 hover:text-rose-500"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
                   </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </>
+                </div>
+
+                {med.schedulesList.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {med.schedulesList.map((time) => (
+                      <span
+                        key={time}
+                        className="rounded-full bg-surface-container px-2.5 py-0.5 text-xs font-semibold text-on-surface font-tabular"
+                      >
+                        {time}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )
+      ) : logs.length === 0 ? (
+        <section className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
+          <p className="text-sm text-on-surface-variant">
+            Nenhum registro de dose no histórico ainda.
+          </p>
+        </section>
+      ) : (
+        <ul className="space-y-2.5">
+          {logs.map((log) => (
+            <li
+              key={log.id}
+              className="flex items-center justify-between gap-3 rounded-xl bg-surface-container-low p-3.5 shadow-soft"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-semibold text-on-surface">
+                  {log.medication_name ?? 'Medicamento'}
+                </p>
+                <p className="text-xs text-on-surface-variant font-tabular">
+                  {format(
+                    parseISO(log.taken_at || log.scheduled_for),
+                    "dd/MM/yyyy 'às' HH:mm",
+                    { locale: ptBR }
+                  )}
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full bg-surface-container px-3 py-1 text-xs font-semibold text-on-surface">
+                {log.status}
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
 
-      {/* ABA 3: HISTÓRICO DE TOMADAS */}
-      {tab === 'historico' && (
-        <>
-          {logs.length === 0 ? (
-            <div className="rounded-card bg-white p-8 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-              <Clock className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-700" />
-              <p className="mt-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
-                Nenhum registro de dose ainda
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Ao marcar uma dose como tomada, adiada ou ignorada, ela ficará registrada aqui.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {logs.map((log) => {
-                const meta = LOG_STATUS_META[log.status];
-                const displayDate = new Date(log.taken_at || log.scheduled_for);
-                return (
-                  <div
-                    key={log.id}
-                    className="flex items-center justify-between rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800"
-                  >
-                    <div>
-                      <p className="text-sm font-bold text-slate-900 dark:text-white">
-                        {log.medication_name}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {log.medication_dosage} •{' '}
-                        {format(displayDate, "dd/MM 'às' HH:mm", { locale: ptBR })}
-                      </p>
-                    </div>
-                    <span
-                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${meta.badgeClass}`}
-                    >
-                      {meta.label}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </>
-      )}
-
-      {/* Nota informativa */}
-      <p className="flex items-start gap-2 rounded-2xl bg-slate-100/80 p-3 text-[11px] text-slate-500 dark:bg-slate-900/70 dark:text-slate-400">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-petrol-700" />
-        <span>
-          Siga sempre a prescrição do seu médico ou farmacêutico. Não altere doses por conta
-          própria.
-        </span>
-      </p>
-
-      {/* Modal de exclusão */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl dark:bg-slate-900">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Excluir medicamento?
-            </h3>
-            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              Tem certeza que deseja remover <strong>{deleteTarget.name}</strong> e cancelar seus
-              lembretes?
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-med-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+            <h2 id="delete-med-title" className="font-display text-lg text-on-surface">
+              Remover medicamento?
+            </h2>
+            <p className="mt-1.5 text-sm text-on-surface-variant">
+              &ldquo;{deleteTarget.name}&rdquo; será removido e os lembretes locais serão cancelados.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="min-h-[44px] rounded-full bg-surface-container px-4 py-2 text-sm font-semibold text-on-surface"
               >
-                Cancelar
+                Manter
               </button>
               <button
                 type="button"
-                onClick={handleConfirmDelete}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[44px] rounded-full bg-coral px-4 py-2 text-sm font-semibold text-coral-foreground disabled:opacity-60"
               >
-                Excluir
+                {deleting ? 'Removendo...' : 'Remover'}
               </button>
             </div>
           </div>
@@ -419,4 +402,4 @@ export const MedicationsPage: React.FC = () => {
       )}
     </div>
   );
-};
+}

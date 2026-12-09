@@ -1,376 +1,350 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { format, isToday } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
-import { Plus, Smile, Edit3, Trash2, Info } from 'lucide-react';
+import {
+  Calendar,
+  Edit3,
+  Plus,
+  Smile,
+  Sparkles,
+  Tag,
+  Trash2,
+} from 'lucide-react';
 import { moodRepository } from './repository';
-import { getMoodMeta, getThoughtLabel, type MoodEntry } from './types';
+import { getMoodMeta, type MoodEntry } from './types';
 
-function average(nums: number[]): string {
-  if (nums.length === 0) return '—';
-  const sum = nums.reduce((acc, n) => acc + n, 0);
-  return (sum / nums.length).toFixed(1);
+function average(values: number[]): string {
+  if (values.length === 0) return '—';
+  const sum = values.reduce((acc, n) => acc + n, 0);
+  return (sum / values.length).toFixed(1).replace('.', ',');
 }
 
-export const MoodPage: React.FC = () => {
+export function MoodPage() {
   const [entries, setEntries] = useState<MoodEntry[]>([]);
-  const [period, setPeriod] = useState<number>(30);
+  const [loading, setLoading] = useState(true);
+  const [periodDays, setPeriodDays] = useState<'7' | '30' | 'all'>('30');
   const [deleteTarget, setDeleteTarget] = useState<MoodEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const loadEntries = async () => {
-    const all = await moodRepository.listEntries();
-    setEntries(all);
-  };
-
-  useEffect(() => {
-    loadEntries();
+  const loadEntries = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await moodRepository.listEntries();
+      setEntries(list);
+    } catch (error) {
+      console.error('Erro ao carregar registros de humor:', error);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const hasEntryToday = entries.some((e) => isToday(new Date(e.recorded_at)));
+  useEffect(() => {
+    void loadEntries();
+  }, [loadEntries]);
 
-  const now = Date.now();
-  const dayMs = 24 * 60 * 60 * 1000;
-
-  const filteredEntries =
-    period === 0
-      ? entries
-      : entries.filter((e) => now - new Date(e.recorded_at).getTime() <= period * dayMs);
-
-  // Comparação semanal e mensal
-  const last7 = entries.filter((e) => now - new Date(e.recorded_at).getTime() <= 7 * dayMs);
-  const prev7 = entries.filter((e) => {
-    const diff = now - new Date(e.recorded_at).getTime();
-    return diff > 7 * dayMs && diff <= 14 * dayMs;
-  });
-
-  const last30 = entries.filter((e) => now - new Date(e.recorded_at).getTime() <= 30 * dayMs);
-  const prev30 = entries.filter((e) => {
-    const diff = now - new Date(e.recorded_at).getTime();
-    return diff > 30 * dayMs && diff <= 60 * dayMs;
-  });
-
-  const chartItems = [...filteredEntries].slice(0, 14).reverse();
-
-  const handleDelete = async () => {
+  async function handleConfirmDelete() {
     if (!deleteTarget) return;
-    await moodRepository.delete(deleteTarget.id);
-    setDeleteTarget(null);
-    loadEntries();
-  };
+    setDeleting(true);
+    try {
+      await moodRepository.delete(deleteTarget.id);
+      setDeleteTarget(null);
+      await loadEntries();
+    } catch (error) {
+      console.error('Erro ao remover registro de humor:', error);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const stats7d = useMemo(() => {
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const recent = entries.filter(
+      (e) => new Date(e.recorded_at).getTime() >= cutoff
+    );
+    return {
+      count: recent.length,
+      energy: average(recent.map((e) => e.energy)),
+      anxiety: average(recent.map((e) => e.anxiety)),
+      irritability: average(recent.map((e) => e.irritability)),
+    };
+  }, [entries]);
+
+  const stats30d = useMemo(() => {
+    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const recent = entries.filter(
+      (e) => new Date(e.recorded_at).getTime() >= cutoff
+    );
+    return {
+      count: recent.length,
+      energy: average(recent.map((e) => e.energy)),
+      anxiety: average(recent.map((e) => e.anxiety)),
+    };
+  }, [entries]);
+
+  const filteredEntries = useMemo(() => {
+    if (periodDays === 'all') return entries;
+    const cutoff = Date.now() - Number(periodDays) * 24 * 60 * 60 * 1000;
+    return entries.filter((e) => new Date(e.recorded_at).getTime() >= cutoff);
+  }, [entries, periodDays]);
 
   return (
-    <div className="space-y-4 pb-6">
-      <header className="flex items-center justify-between">
+    <div className="space-y-6 px-5 pt-4 pb-24">
+      <header className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Humor</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Acompanhamento emocional diário
+          <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
+            Bem-estar emocional
           </p>
+          <h1 className="font-display text-2xl text-on-surface">
+            Humor
+          </h1>
         </div>
+
         <Link
           to="/humor/novo"
-          className="flex items-center gap-1.5 rounded-2xl bg-petrol-700 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-petrol-800 active:scale-95"
+          className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container"
         >
-          <Plus className="h-4 w-4" /> Registrar
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span>Registrar humor</span>
         </Link>
       </header>
 
-      {/* Sugestão diária */}
-      {!hasEntryToday && (
-        <div className="flex items-center justify-between gap-3 rounded-card bg-petrol-50 p-4 ring-1 ring-petrol-700/20 dark:bg-petrol-900/30">
-          <div>
-            <p className="text-sm font-semibold text-petrol-900 dark:text-petrol-100">
-              Você ainda não registrou hoje
-            </p>
-            <p className="text-xs text-petrol-800/80 dark:text-petrol-100/80">
-              Você pode fazer um ou mais registros ao longo do dia.
-            </p>
+      {/* Médias 7d e 30d */}
+      <section aria-label="Médias de humor" className="grid grid-cols-2 gap-3">
+        <div className="rounded-xl bg-surface-container-low p-4 shadow-soft">
+          <div className="flex items-center gap-2 text-xs font-semibold text-secondary">
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+            <span>Últimos 7 dias</span>
           </div>
-          <Link
-            to="/humor/novo"
-            className="shrink-0 rounded-xl bg-petrol-700 px-3 py-2 text-xs font-semibold text-white"
-          >
-            Agora
-          </Link>
+          <p className="mt-2 font-display text-2xl text-on-surface font-tabular">
+            {stats7d.count}
+          </p>
+          <p className="text-xs text-on-surface-variant">registros</p>
+          <p className="mt-2 text-xs text-on-surface-variant font-tabular">
+            Energia {stats7d.energy} • Ansiedade {stats7d.anxiety}
+          </p>
         </div>
+
+        <div className="rounded-xl bg-surface-container-low p-4 shadow-soft">
+          <div className="flex items-center gap-2 text-xs font-semibold text-secondary">
+            <Calendar className="h-4 w-4" aria-hidden="true" />
+            <span>Últimos 30 dias</span>
+          </div>
+          <p className="mt-2 font-display text-2xl text-on-surface font-tabular">
+            {stats30d.count}
+          </p>
+          <p className="text-xs text-on-surface-variant">registros</p>
+          <p className="mt-2 text-xs text-on-surface-variant font-tabular">
+            Energia {stats30d.energy} • Ansiedade {stats30d.anxiety}
+          </p>
+        </div>
+      </section>
+
+      {/* Gráfico de barras simples das escalas recentes */}
+      {filteredEntries.length > 0 && (
+        <section
+          aria-label="Intensidade recente de energia e ansiedade"
+          className="rounded-xl bg-surface-container-low p-4 shadow-soft"
+        >
+          <h2 className="text-sm font-semibold text-on-surface">
+            Registros recentes (escala 1 a 5)
+          </h2>
+          <p className="mt-0.5 text-xs text-on-surface-variant">
+            Comparação visual de energia (lavanda) e ansiedade (coral) nos últimos registros.
+          </p>
+
+          <div className="mt-4 grid grid-cols-7 gap-2 items-end h-28">
+            {filteredEntries
+              .slice(0, 7)
+              .reverse()
+              .map((entry) => {
+                const energyPct = Math.min(100, Math.max(15, (entry.energy / 5) * 100));
+                const anxietyPct = Math.min(100, Math.max(15, (entry.anxiety / 5) * 100));
+                return (
+                  <div
+                    key={entry.id}
+                    className="flex flex-col items-center gap-1 h-full justify-end"
+                  >
+                    <div className="flex items-end gap-1 h-20 w-full justify-center">
+                      <div
+                        style={{ height: `${energyPct}%` }}
+                        title={`Energia ${entry.energy}/5`}
+                        className="w-2.5 rounded-t-full bg-secondary"
+                      />
+                      <div
+                        style={{ height: `${anxietyPct}%` }}
+                        title={`Ansiedade ${entry.anxiety}/5`}
+                        className="w-2.5 rounded-t-full bg-coral"
+                      />
+                    </div>
+                    <span className="text-[10px] text-on-surface-variant font-tabular">
+                      {format(parseISO(entry.recorded_at), 'dd/MM')}
+                    </span>
+                  </div>
+                );
+              })}
+          </div>
+        </section>
       )}
 
-      {/* Filtros de período */}
-      <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-slate-200/70 p-1 dark:bg-slate-900">
-        {[
-          { label: '7 dias', days: 7 },
-          { label: '30 dias', days: 30 },
-          { label: '90 dias', days: 90 },
-          { label: 'Tudo', days: 0 },
-        ].map((tab) => (
-          <button
-            key={tab.days}
-            onClick={() => setPeriod(tab.days)}
-            className={`rounded-xl py-1.5 text-xs font-semibold transition ${
-              period === tab.days
-                ? 'bg-white text-petrol-700 shadow-xs dark:bg-slate-800 dark:text-petrol-100'
-                : 'text-slate-500'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      {/* Filtro de período */}
+      <div className="flex gap-2">
+        {(
+          [
+            { id: '7', label: '7 dias' },
+            { id: '30', label: '30 dias' },
+            { id: 'all', label: 'Todos' },
+          ] as const
+        ).map((tab) => {
+          const active = periodDays === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setPeriodDays(tab.id)}
+              className={`min-h-[44px] rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
+                active
+                  ? 'bg-secondary text-secondary-foreground'
+                  : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Gráfico visual de barras recentes */}
-      {chartItems.length > 0 && (
-        <section className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Registros recentes ({chartItems.length})
-            </h2>
-            <span className="text-[11px] text-slate-400">Altura = estado • Barra = energia</span>
-          </div>
-          <div className="flex h-28 items-end gap-2 pt-2">
-            {chartItems.map((item) => {
-              const meta = getMoodMeta(item.mood);
-              const heightPct = Math.max(22, (meta.chartScore / 5) * 100);
-              return (
-                <div key={item.id} className="flex flex-1 flex-col items-center gap-1">
-                  <div className="flex h-20 w-full items-end justify-center">
-                    <div
-                      title={`${meta.label} • Energia ${item.energy}/5`}
-                      style={{ height: `${heightPct}%` }}
-                      className={`w-full max-w-[18px] rounded-t-lg transition-all ${meta.barClass}`}
-                    />
-                  </div>
-                  <span className="text-[10px] text-slate-400">
-                    {format(new Date(item.recorded_at), 'dd/MM')}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Comparação Semanal e Mensal */}
-      {entries.length > 0 && (
-        <section className="grid grid-cols-2 gap-3">
-          <div className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-            <h3 className="text-xs font-semibold uppercase text-slate-500">
-              Comparação semanal
-            </h3>
-            <p className="mt-0.5 text-[11px] text-slate-400">7d atuais vs anteriores</p>
-            <div className="mt-3 space-y-1.5 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Energia:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-100">
-                  {average(last7.map((e) => e.energy))}{' '}
-                  <span className="font-normal text-slate-400">
-                    ({average(prev7.map((e) => e.energy))})
-                  </span>
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Ansiedade:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-100">
-                  {average(last7.map((e) => e.anxiety))}{' '}
-                  <span className="font-normal text-slate-400">
-                    ({average(prev7.map((e) => e.anxiety))})
-                  </span>
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Irritabilid.:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-100">
-                  {average(last7.map((e) => e.irritability))}{' '}
-                  <span className="font-normal text-slate-400">
-                    ({average(prev7.map((e) => e.irritability))})
-                  </span>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-            <h3 className="text-xs font-semibold uppercase text-slate-500">
-              Comparação mensal
-            </h3>
-            <p className="mt-0.5 text-[11px] text-slate-400">30d atuais vs anteriores</p>
-            <div className="mt-3 space-y-1.5 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Energia:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-100">
-                  {average(last30.map((e) => e.energy))}{' '}
-                  <span className="font-normal text-slate-400">
-                    ({average(prev30.map((e) => e.energy))})
-                  </span>
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Ansiedade:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-100">
-                  {average(last30.map((e) => e.anxiety))}{' '}
-                  <span className="font-normal text-slate-400">
-                    ({average(prev30.map((e) => e.anxiety))})
-                  </span>
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Impulsivid.:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-100">
-                  {average(last30.map((e) => e.impulsivity))}{' '}
-                  <span className="font-normal text-slate-400">
-                    ({average(prev30.map((e) => e.impulsivity))})
-                  </span>
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Histórico */}
-      {filteredEntries.length === 0 ? (
-        <div className="rounded-card bg-white p-8 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          <Smile className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-700" />
-          <p className="mt-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
-            Nenhum registro de humor neste período
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Toque em "Registrar" para acompanhar seu estado emocional ao longo do tempo.
-          </p>
-        </div>
-      ) : (
+      {/* Lista de registros */}
+      {loading ? (
         <div className="space-y-3">
-          {filteredEntries.map((item) => {
-            const meta = getMoodMeta(item.mood);
-            const dateObj = new Date(item.recorded_at);
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-24 animate-pulse rounded-xl bg-surface-container-low"
+            />
+          ))}
+        </div>
+      ) : filteredEntries.length === 0 ? (
+        <section className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-tint-lavender text-secondary">
+            <Smile className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-lg text-on-surface">
+            Nenhum registro de humor
+          </h2>
+          <p className="mt-1 text-sm text-on-surface-variant">
+            Acompanhe como você se sente ao longo dos dias sem julgamentos.
+          </p>
+          <Link
+            to="/humor/novo"
+            className="mt-4 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Registrar agora</span>
+          </Link>
+        </section>
+      ) : (
+        <ul className="space-y-3">
+          {filteredEntries.map((entry) => {
+            const meta = getMoodMeta(entry.mood);
             return (
-              <article
-                key={item.id}
-                className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800"
+              <li
+                key={entry.id}
+                className="rounded-xl bg-surface-container-low p-4 shadow-soft"
               >
-                <div className="flex items-center justify-between">
-                  <span
-                    className={`rounded-full px-3 py-1 text-xs font-semibold ${meta.badgeClass}`}
-                  >
-                    {meta.label}
-                  </span>
-                  <span className="text-xs text-slate-500">
-                    {format(dateObj, "dd 'de' MMM 'às' HH:mm", { locale: ptBR })}
-                  </span>
-                </div>
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="inline-flex items-center rounded-full bg-tint-lavender px-3 py-0.5 text-xs font-semibold text-secondary">
+                      {meta.label}
+                    </span>
+                    <p className="mt-1.5 text-xs text-on-surface-variant font-tabular">
+                      {format(parseISO(entry.recorded_at), "dd/MM/yyyy 'às' HH:mm", {
+                        locale: ptBR,
+                      })}
+                    </p>
+                  </div>
 
-                <div className="mt-3 grid grid-cols-4 gap-2 rounded-xl bg-slate-50 p-2.5 text-center text-xs dark:bg-slate-950">
-                  <div>
-                    <p className="text-[10px] uppercase text-slate-400">Energia</p>
-                    <p className="font-bold text-slate-800 dark:text-slate-100">
-                      {item.energy}/5
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase text-slate-400">Ansied.</p>
-                    <p className="font-bold text-slate-800 dark:text-slate-100">
-                      {item.anxiety}/5
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase text-slate-400">Irritab.</p>
-                    <p className="font-bold text-slate-800 dark:text-slate-100">
-                      {item.irritability}/5
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase text-slate-400">Impuls.</p>
-                    <p className="font-bold text-slate-800 dark:text-slate-100">
-                      {item.impulsivity}/5
-                    </p>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Link
+                      to={`/humor/${entry.id}/editar`}
+                      aria-label="Editar registro de humor"
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                    >
+                      <Edit3 className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(entry)}
+                      aria-label="Excluir registro de humor"
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-tint-coral hover:text-coral"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
 
-                <p className="mt-2.5 text-xs text-slate-600 dark:text-slate-300">
-                  <span className="font-semibold">Pensamentos:</span>{' '}
-                  {getThoughtLabel(item.thoughts)}
-                </p>
+                <div className="mt-2.5 flex flex-wrap gap-3 text-xs text-on-surface-variant font-tabular">
+                  <span>Energia: {entry.energy}/5</span>
+                  <span>Ansiedade: {entry.anxiety}/5</span>
+                  <span>Irritabilidade: {entry.irritability}/5</span>
+                  <span>Impulsividade: {entry.impulsivity}/5</span>
+                </div>
 
-                {item.events && (
-                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                    <span className="font-semibold">Acontecimentos:</span> {item.events}
+                {entry.notes && (
+                  <p className="mt-2 text-xs leading-relaxed text-on-surface-variant">
+                    {entry.notes}
                   </p>
                 )}
 
-                {item.notes && (
-                  <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                    {item.notes}
-                  </p>
-                )}
-
-                {item.tagsList.length > 0 && (
+                {entry.tagsList.length > 0 && (
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {item.tagsList.map((tag) => (
+                    {entry.tagsList.map((tag) => (
                       <span
                         key={tag}
-                        className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                        className="inline-flex items-center gap-1 rounded-full bg-surface-container px-2.5 py-0.5 text-[11px] font-medium text-on-surface-variant"
                       >
-                        #{tag}
+                        <Tag className="h-3 w-3" aria-hidden="true" />
+                        {tag}
                       </span>
                     ))}
                   </div>
                 )}
-
-                <div className="mt-3 flex justify-end gap-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                  <Link
-                    to={`/humor/editar/${item.id}`}
-                    aria-label="Editar registro"
-                    className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                  >
-                    <Edit3 className="h-4 w-4" />
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(item)}
-                    aria-label="Excluir registro"
-                    className="text-slate-400 hover:text-rose-500"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </article>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
-      {/* Nota informativa sem diagnóstico */}
-      <p className="flex items-start gap-2 rounded-2xl bg-slate-100/80 p-3 text-[11px] text-slate-500 dark:bg-slate-900/70 dark:text-slate-400">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-petrol-700" />
-        <span>
-          Estes indicadores são registros pessoais para organização e autoconhecimento. Não
-          substituem avaliação médica ou psicológica.
-        </span>
-      </p>
-
-      {/* Modal de confirmação de exclusão */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl dark:bg-slate-900">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Excluir registro?
-            </h3>
-            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              Tem certeza que deseja remover este registro de humor?
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-mood-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+            <h2 id="delete-mood-title" className="font-display text-lg text-on-surface">
+              Remover registro de humor?
+            </h2>
+            <p className="mt-1.5 text-sm text-on-surface-variant">
+              Este registro será removido da sua lista ativa.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="min-h-[44px] rounded-full bg-surface-container px-4 py-2 text-sm font-semibold text-on-surface"
               >
-                Cancelar
+                Manter
               </button>
               <button
                 type="button"
-                onClick={handleDelete}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[44px] rounded-full bg-coral px-4 py-2 text-sm font-semibold text-coral-foreground disabled:opacity-60"
               >
-                Excluir
+                {deleting ? 'Removendo...' : 'Remover'}
               </button>
             </div>
           </div>
@@ -378,4 +352,4 @@ export const MoodPage: React.FC = () => {
       )}
     </div>
   );
-};
+}

@@ -1,4 +1,5 @@
 import { db } from '../../core/database/connection';
+import { notificationService } from '../../core/notifications/notificationService';
 import { generateId, nowIso } from '../../shared/utils/id';
 import type {
   Appointment,
@@ -106,9 +107,9 @@ export const appointmentsRepository = {
         l.address AS location_address,
         p.title AS parent_title
       FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.id
-      LEFT JOIN locations l ON a.location_id = l.id
-      LEFT JOIN appointments p ON a.parent_appointment_id = p.id
+      LEFT JOIN doctors d ON a.doctor_id = d.id AND d.deleted_at IS NULL
+      LEFT JOIN locations l ON a.location_id = l.id AND l.deleted_at IS NULL
+      LEFT JOIN appointments p ON a.parent_appointment_id = p.id AND p.deleted_at IS NULL
       WHERE a.deleted_at IS NULL
       ORDER BY a.date_time ASC;
     `);
@@ -126,9 +127,9 @@ export const appointmentsRepository = {
         l.address AS location_address,
         p.title AS parent_title
       FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.id
-      LEFT JOIN locations l ON a.location_id = l.id
-      LEFT JOIN appointments p ON a.parent_appointment_id = p.id
+      LEFT JOIN doctors d ON a.doctor_id = d.id AND d.deleted_at IS NULL
+      LEFT JOIN locations l ON a.location_id = l.id AND l.deleted_at IS NULL
+      LEFT JOIN appointments p ON a.parent_appointment_id = p.id AND p.deleted_at IS NULL
       WHERE a.id = ? AND a.deleted_at IS NULL;
       `,
       [id]
@@ -147,8 +148,8 @@ export const appointmentsRepository = {
         l.name AS location_name,
         l.address AS location_address
       FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.id
-      LEFT JOIN locations l ON a.location_id = l.id
+      LEFT JOIN doctors d ON a.doctor_id = d.id AND d.deleted_at IS NULL
+      LEFT JOIN locations l ON a.location_id = l.id AND l.deleted_at IS NULL
       WHERE a.deleted_at IS NULL
         AND a.status = 'agendada'
         AND a.date_time >= ?
@@ -213,64 +214,93 @@ export const appointmentsRepository = {
       ]
     );
 
+    const details = await this.getAppointmentById(appointment.id);
+    await notificationService.scheduleAppointmentReminder(
+      details ?? appointment
+    );
+
     return appointment;
   },
 
   async updateAppointment(
     id: string,
-    data: {
+    data: Partial<{
       title: string;
-      doctor_id?: string | null;
-      location_id?: string | null;
+      doctor_id: string | null;
+      location_id: string | null;
       date_time: string;
-      reason?: string;
-      notes?: string;
-      preparation?: string;
+      reason: string | null;
+      notes: string | null;
+      preparation: string | null;
       status: AppointmentStatus;
-      reminder_minutes?: number | null;
-    }
+      parent_appointment_id: string | null;
+      reminder_minutes: number | null;
+    }>
   ): Promise<void> {
+    const current = await this.getAppointmentById(id);
+    if (!current) return;
+
+    const nextTitle = data.title !== undefined ? data.title.trim() : current.title;
+    const nextDoctorId = data.doctor_id !== undefined ? data.doctor_id : current.doctor_id;
+    const nextLocationId = data.location_id !== undefined ? data.location_id : current.location_id;
+    const nextDateTime = data.date_time !== undefined ? data.date_time : current.date_time;
+    const nextReason =
+      data.reason !== undefined ? data.reason?.trim() || null : current.reason;
+    const nextNotes =
+      data.notes !== undefined ? data.notes?.trim() || null : current.notes;
+    const nextPreparation =
+      data.preparation !== undefined
+        ? data.preparation?.trim() || null
+        : current.preparation;
+    const nextStatus = data.status !== undefined ? data.status : current.status;
+    const nextParentId =
+      data.parent_appointment_id !== undefined
+        ? data.parent_appointment_id
+        : current.parent_appointment_id;
+    const nextReminderMinutes =
+      data.reminder_minutes !== undefined
+        ? data.reminder_minutes
+        : current.reminder_minutes;
+    const now = nowIso();
+
     await db.run(
-      `UPDATE appointments SET
-        title = ?,
-        doctor_id = ?,
-        location_id = ?,
-        date_time = ?,
-        reason = ?,
-        notes = ?,
-        preparation = ?,
-        status = ?,
-        reminder_minutes = ?,
-        updated_at = ?
-      WHERE id = ?;`,
+      `UPDATE appointments
+       SET title = ?, doctor_id = ?, location_id = ?, date_time = ?,
+           reason = ?, notes = ?, preparation = ?, status = ?,
+           parent_appointment_id = ?, reminder_minutes = ?, updated_at = ?
+       WHERE id = ? AND deleted_at IS NULL;`,
       [
-        data.title.trim(),
-        data.doctor_id || null,
-        data.location_id || null,
-        data.date_time,
-        data.reason?.trim() || null,
-        data.notes?.trim() || null,
-        data.preparation?.trim() || null,
-        data.status,
-        data.reminder_minutes ?? null,
-        nowIso(),
+        nextTitle,
+        nextDoctorId,
+        nextLocationId,
+        nextDateTime,
+        nextReason,
+        nextNotes,
+        nextPreparation,
+        nextStatus,
+        nextParentId,
+        nextReminderMinutes,
+        now,
         id,
       ]
     );
+
+    const updated = await this.getAppointmentById(id);
+    if (updated) {
+      await notificationService.scheduleAppointmentReminder(updated);
+    } else {
+      await notificationService.cancelAppointmentReminder(id);
+    }
   },
 
-  async updateStatus(id: string, status: AppointmentStatus): Promise<void> {
-    await db.run(
-      'UPDATE appointments SET status = ?, updated_at = ? WHERE id = ?;',
-      [status, nowIso(), id]
-    );
-  },
-
-  async deleteAppointment(id: string): Promise<void> {
+  async softDeleteAppointment(id: string): Promise<void> {
     const now = nowIso();
     await db.run(
-      'UPDATE appointments SET deleted_at = ?, updated_at = ? WHERE id = ?;',
+      `UPDATE appointments
+       SET deleted_at = ?, updated_at = ?
+       WHERE id = ? AND deleted_at IS NULL;`,
       [now, now, id]
     );
+    await notificationService.cancelAppointmentReminder(id);
   },
 };

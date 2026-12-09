@@ -1,196 +1,268 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
-import { Plus, BookOpen, Search, Edit3, Trash2, Smile } from 'lucide-react';
+import {
+  BookOpen,
+  Edit3,
+  Plus,
+  Search,
+  Sparkles,
+  Tag,
+  Trash2,
+} from 'lucide-react';
 import { journalRepository } from './repository';
 import type { JournalEntry } from './types';
 
-export const JournalPage: React.FC = () => {
+export function JournalPage() {
   const [entries, setEntries] = useState<JournalEntry[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [period, setPeriod] = useState<number>(0);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [periodDays, setPeriodDays] = useState<'7' | '30' | 'all'>('all');
   const [deleteTarget, setDeleteTarget] = useState<JournalEntry | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const loadEntries = async () => {
-    const data = await journalRepository.listEntries();
-    setEntries(data);
-  };
-
-  useEffect(() => {
-    loadEntries();
+  const loadEntries = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await journalRepository.listEntries();
+      setEntries(list);
+    } catch (error) {
+      console.error('Erro ao carregar diário:', error);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const now = Date.now();
-  const dayMs = 24 * 60 * 60 * 1000;
-  const term = searchQuery.trim().toLowerCase();
+  useEffect(() => {
+    void loadEntries();
+  }, [loadEntries]);
 
-  const filtered = entries.filter((item) => {
-    if (period > 0 && now - new Date(item.recorded_at).getTime() > period * dayMs) {
-      return false;
-    }
-    if (!term) return true;
-    return (
-      item.title.toLowerCase().includes(term) ||
-      item.content.toLowerCase().includes(term) ||
-      item.tagsList.some((tag) => tag.includes(term))
-    );
-  });
-
-  const handleDelete = async () => {
+  async function handleConfirmDelete() {
     if (!deleteTarget) return;
-    await journalRepository.delete(deleteTarget.id);
-    setDeleteTarget(null);
-    loadEntries();
-  };
+    setDeleting(true);
+    try {
+      await journalRepository.delete(deleteTarget.id);
+      setDeleteTarget(null);
+      await loadEntries();
+    } catch (error) {
+      console.error('Erro ao excluir anotação do diário:', error);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const filteredEntries = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const cutoff =
+      periodDays === 'all'
+        ? null
+        : Date.now() - Number(periodDays) * 24 * 60 * 60 * 1000;
+
+    return entries.filter((entry) => {
+      if (cutoff !== null && new Date(entry.recorded_at).getTime() < cutoff) {
+        return false;
+      }
+      if (!q) return true;
+      const inTitle = entry.title.toLowerCase().includes(q);
+      const inContent = entry.content.toLowerCase().includes(q);
+      const inTags = entry.tagsList.some((t) => t.toLowerCase().includes(q));
+      return inTitle || inContent || inTags;
+    });
+  }, [entries, search, periodDays]);
 
   return (
-    <div className="space-y-4 pb-6">
-      <header className="flex items-center justify-between">
+    <div className="space-y-5 px-5 pt-4 pb-24">
+      <header className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Diário</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Anotações privadas e reflexões
+          <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
+            Anotações pessoais
           </p>
+          <h1 className="font-display text-2xl text-on-surface">
+            Diário
+          </h1>
         </div>
+
         <Link
           to="/diario/novo"
-          className="flex items-center gap-1.5 rounded-2xl bg-petrol-700 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-petrol-800 active:scale-95"
+          className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container"
         >
-          <Plus className="h-4 w-4" /> Escrever
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span>Nova nota</span>
         </Link>
       </header>
 
-      {/* Busca */}
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Pesquisar por título, texto ou #tag..."
-          className="w-full rounded-2xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-        />
-      </div>
+      {/* Busca e filtro */}
+      <section className="space-y-3 rounded-xl bg-surface-container-low p-4 shadow-soft">
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar por título, texto ou marcador..."
+            aria-label="Buscar anotações no diário"
+            className="min-h-[48px] w-full rounded-full border border-outline-variant bg-surface-container-lowest pl-10 pr-4 text-sm text-on-surface placeholder:text-on-surface-variant"
+          />
+        </div>
 
-      {/* Filtro por período */}
-      <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-slate-200/70 p-1 dark:bg-slate-900">
-        {[
-          { label: 'Tudo', days: 0 },
-          { label: '7 dias', days: 7 },
-          { label: '30 dias', days: 30 },
-          { label: '90 dias', days: 90 },
-        ].map((tab) => (
-          <button
-            key={tab.days}
-            onClick={() => setPeriod(tab.days)}
-            className={`rounded-xl py-1.5 text-xs font-semibold transition ${
-              period === tab.days
-                ? 'bg-white text-petrol-700 shadow-xs dark:bg-slate-800 dark:text-petrol-100'
-                : 'text-slate-500'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+        <div className="flex gap-2">
+          {(
+            [
+              { id: 'all', label: 'Tudo' },
+              { id: '7', label: '7 dias' },
+              { id: '30', label: '30 dias' },
+            ] as const
+          ).map((tab) => {
+            const active = periodDays === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setPeriodDays(tab.id)}
+                className={`min-h-[44px] rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-tertiary text-tertiary-foreground'
+                    : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* Lista */}
-      {filtered.length === 0 ? (
-        <div className="rounded-card bg-white p-8 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          <BookOpen className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-700" />
-          <p className="mt-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
-            {searchQuery ? 'Nenhuma anotação encontrada' : 'Seu diário ainda está vazio'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Todas as anotações ficam armazenadas localmente com privacidade no seu aparelho.
-          </p>
-        </div>
-      ) : (
+      {loading ? (
         <div className="space-y-3">
-          {filtered.map((item) => (
-            <article
-              key={item.id}
-              className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800"
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-24 animate-pulse rounded-xl bg-surface-container-low"
+            />
+          ))}
+        </div>
+      ) : filteredEntries.length === 0 ? (
+        <section className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-tint-slate text-tertiary">
+            <BookOpen className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-lg text-on-surface">
+            Nenhuma nota encontrada
+          </h2>
+          <p className="mt-1 text-sm text-on-surface-variant">
+            Escreva observações do dia a dia, percepções ou pontos para levar à consulta.
+          </p>
+          <Link
+            to="/diario/novo"
+            className="mt-4 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Criar anotação</span>
+          </Link>
+        </section>
+      ) : (
+        <ul className="space-y-3">
+          {filteredEntries.map((entry) => (
+            <li
+              key={entry.id}
+              className="rounded-xl bg-surface-container-low p-4 shadow-soft"
             >
               <div className="flex items-start justify-between gap-2">
-                <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  {item.title}
-                </h2>
-                <span className="shrink-0 text-xs text-slate-400">
-                  {format(new Date(item.recorded_at), "dd 'de' MMM, HH:mm", {
-                    locale: ptBR,
-                  })}
-                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] text-on-surface-variant font-tabular">
+                      {format(parseISO(entry.recorded_at), "dd/MM/yyyy 'às' HH:mm", {
+                        locale: ptBR,
+                      })}
+                    </span>
+                    {entry.mood_label && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-tint-lavender px-2.5 py-0.5 text-[11px] font-semibold text-secondary">
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        Humor: {entry.mood_label}
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="mt-1 text-base font-semibold text-on-surface">
+                    {entry.title}
+                  </h2>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <Link
+                    to={`/diario/${entry.id}/editar`}
+                    aria-label={`Editar anotação ${entry.title}`}
+                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                  >
+                    <Edit3 className="h-4 w-4" aria-hidden="true" />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(entry)}
+                    aria-label={`Excluir anotação ${entry.title}`}
+                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-tint-coral hover:text-coral"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
 
-              {item.mood_label && (
-                <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-petrol-50 px-2.5 py-0.5 text-[11px] font-medium text-petrol-700 dark:bg-petrol-900/40 dark:text-petrol-100">
-                  <Smile className="h-3 w-3" /> Humor: {item.mood_label}
-                </p>
-              )}
-
-              <p className="mt-2.5 whitespace-pre-line text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                {item.content}
+              <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-on-surface-variant">
+                {entry.content}
               </p>
 
-              {item.tagsList.length > 0 && (
+              {entry.tagsList.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  {item.tagsList.map((tag) => (
+                  {entry.tagsList.map((tag) => (
                     <span
                       key={tag}
-                      className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                      className="inline-flex items-center gap-1 rounded-full bg-surface-container px-2.5 py-0.5 text-[11px] font-medium text-on-surface-variant"
                     >
-                      #{tag}
+                      <Tag className="h-3 w-3" aria-hidden="true" />
+                      {tag}
                     </span>
                   ))}
                 </div>
               )}
-
-              <div className="mt-3 flex justify-end gap-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                <Link
-                  to={`/diario/editar/${item.id}`}
-                  aria-label="Editar anotação"
-                  className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                >
-                  <Edit3 className="h-4 w-4" />
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => setDeleteTarget(item)}
-                  aria-label="Excluir anotação"
-                  className="text-slate-400 hover:text-rose-500"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-              </div>
-            </article>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
 
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl dark:bg-slate-900">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Excluir anotação?
-            </h3>
-            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              Tem certeza que deseja remover <strong>{deleteTarget.title}</strong>?
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-journal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+            <h2 id="delete-journal-title" className="font-display text-lg text-on-surface">
+              Remover anotação?
+            </h2>
+            <p className="mt-1.5 text-sm text-on-surface-variant">
+              A anotação &ldquo;{deleteTarget.title}&rdquo; será removida da lista ativa.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="min-h-[44px] rounded-full bg-surface-container px-4 py-2 text-sm font-semibold text-on-surface"
               >
-                Cancelar
+                Manter
               </button>
               <button
                 type="button"
-                onClick={handleDelete}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[44px] rounded-full bg-coral px-4 py-2 text-sm font-semibold text-coral-foreground disabled:opacity-60"
               >
-                Excluir
+                {deleting ? 'Removendo...' : 'Remover'}
               </button>
             </div>
           </div>
@@ -198,4 +270,4 @@ export const JournalPage: React.FC = () => {
       )}
     </div>
   );
-};
+}

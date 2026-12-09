@@ -1,362 +1,389 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Scale, HeartPulse, Activity } from 'lucide-react';
+import { useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { format } from 'date-fns';
+import { ArrowLeft, Save } from 'lucide-react';
 import { physicalRepository } from './repository';
-import type { OtherMeasurements, PhysicalMetricType } from './types';
+import type { PhysicalMetricType } from './types';
 
-function toLocalInputDateTime(iso: string): string {
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}`;
+function toLocalDateTime(): string {
+  return format(new Date(), "yyyy-MM-dd'T'HH:mm");
 }
 
-export const PhysicalFormPage: React.FC = () => {
-  const navigate = useNavigate();
-  const { tipo, id } = useParams<{ tipo?: string; id?: string }>();
+function parseDecimal(raw: string): number {
+  const normalized = raw.replace(',', '.').trim();
+  return Number(normalized);
+}
+
+export function PhysicalFormPage() {
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
 
-  const initialMetric = (tipo ||
-    searchParams.get('tipo') ||
-    'peso') as PhysicalMetricType;
+  const initialParam = searchParams.get('tipo');
+  const initialMetric: PhysicalMetricType =
+    initialParam === 'pressao' || initialParam === 'frequencia'
+      ? initialParam
+      : 'peso';
 
-  const [metric, setMetric] = useState<PhysicalMetricType>(
-    ['peso', 'pressao', 'frequencia'].includes(initialMetric) ? initialMetric : 'peso'
-  );
-  const [recordedAt, setRecordedAt] = useState(() =>
-    toLocalInputDateTime(new Date().toISOString())
-  );
-  const [notes, setNotes] = useState('');
+  const [metricType, setMetricType] = useState<PhysicalMetricType>(initialMetric);
+  const [recordedAt, setRecordedAt] = useState<string>(() => toLocalDateTime());
+  const [notes, setNotes] = useState<string>('');
 
-  // Campos de Peso e Medidas
-  const [weightKg, setWeightKg] = useState('');
-  const [waistCm, setWaistCm] = useState('');
-  const [hipCm, setHipCm] = useState('');
-  const [chestCm, setChestCm] = useState('');
-  const [armCm, setArmCm] = useState('');
+  // Peso e medidas
+  const [weightKg, setWeightKg] = useState<string>('');
+  const [waistCm, setWaistCm] = useState<string>('');
+  const [hipCm, setHipCm] = useState<string>('');
+  const [chestCm, setChestCm] = useState<string>('');
+  const [armCm, setArmCm] = useState<string>('');
 
-  // Campos de Pressão Arterial
-  const [systolic, setSystolic] = useState('');
-  const [diastolic, setDiastolic] = useState('');
+  // Pressão arterial
+  const [systolic, setSystolic] = useState<string>('');
+  const [diastolic, setDiastolic] = useState<string>('');
 
-  // Campos de Frequência Cardíaca
-  const [bpm, setBpm] = useState('');
+  // Frequência cardíaca
+  const [bpm, setBpm] = useState<string>('');
 
   const [saving, setSaving] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!id || !tipo) return;
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setErrorMessage(null);
 
-    if (tipo === 'peso') {
-      physicalRepository.getWeightById(id).then((item) => {
-        if (!item) return;
-        setMetric('peso');
-        setRecordedAt(toLocalInputDateTime(item.recorded_at));
-        setWeightKg(String(item.weight_kg));
-        setWaistCm(item.waist_cm ? String(item.waist_cm) : '');
-        setHipCm(item.measurementsParsed.hip_cm ? String(item.measurementsParsed.hip_cm) : '');
-        setChestCm(
-          item.measurementsParsed.chest_cm ? String(item.measurementsParsed.chest_cm) : ''
-        );
-        setArmCm(item.measurementsParsed.arm_cm ? String(item.measurementsParsed.arm_cm) : '');
-        setNotes(item.notes ?? '');
-      });
-    } else if (tipo === 'pressao') {
-      physicalRepository.getBloodPressureById(id).then((item) => {
-        if (!item) return;
-        setMetric('pressao');
-        setRecordedAt(toLocalInputDateTime(item.recorded_at));
-        setSystolic(String(item.systolic));
-        setDiastolic(String(item.diastolic));
-        setNotes(item.notes ?? '');
-      });
-    } else if (tipo === 'frequencia') {
-      physicalRepository.getHeartRateById(id).then((item) => {
-        if (!item) return;
-        setMetric('frequencia');
-        setRecordedAt(toLocalInputDateTime(item.recorded_at));
-        setBpm(String(item.bpm));
-        setNotes(item.notes ?? '');
-      });
+    const parsedDate = new Date(recordedAt);
+    if (!recordedAt || Number.isNaN(parsedDate.getTime())) {
+      setErrorMessage('Informe uma data e hora válidas.');
+      return;
     }
-  }, [id, tipo]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const isoDate = new Date(recordedAt).toISOString();
     setSaving(true);
-
     try {
-      if (metric === 'peso') {
-        const w = Number(weightKg.replace(',', '.'));
-        if (Number.isNaN(w) || w <= 0) return;
+      const isoDate = parsedDate.toISOString();
+      const cleanNotes = notes.trim() || undefined;
 
-        const parseOptional = (val: string): number | null => {
-          if (!val.trim()) return null;
-          const n = Number(val.replace(',', '.'));
-          return Number.isNaN(n) || n <= 0 ? null : n;
-        };
+      if (metricType === 'peso') {
+        const w = parseDecimal(weightKg);
+        if (!w || Number.isNaN(w) || w <= 0) {
+          setErrorMessage('Informe um peso válido em kg.');
+          setSaving(false);
+          return;
+        }
 
-        const other: OtherMeasurements = {};
-        const h = parseOptional(hipCm);
-        const c = parseOptional(chestCm);
-        const a = parseOptional(armCm);
-        if (h !== null) other.hip_cm = h;
-        if (c !== null) other.chest_cm = c;
-        if (a !== null) other.arm_cm = a;
+        const waist = waistCm.trim() ? parseDecimal(waistCm) : null;
+        const hip = hipCm.trim() ? parseDecimal(hipCm) : undefined;
+        const chest = chestCm.trim() ? parseDecimal(chestCm) : undefined;
+        const arm = armCm.trim() ? parseDecimal(armCm) : undefined;
 
-        const payload = {
+        await physicalRepository.createWeight({
           weight_kg: w,
-          waist_cm: parseOptional(waistCm),
-          other_measurements: other,
+          waist_cm: waist && !Number.isNaN(waist) ? waist : null,
+          other_measurements: {
+            hip_cm: hip && !Number.isNaN(hip) ? hip : undefined,
+            chest_cm: chest && !Number.isNaN(chest) ? chest : undefined,
+            arm_cm: arm && !Number.isNaN(arm) ? arm : undefined,
+          },
           recorded_at: isoDate,
-          notes,
-        };
+          notes: cleanNotes,
+        });
+      } else if (metricType === 'pressao') {
+        const sys = Number(systolic);
+        const dia = Number(diastolic);
+        if (!sys || !dia || sys <= 0 || dia <= 0) {
+          setErrorMessage('Informe valores válidos para pressão sistólica e diastólica.');
+          setSaving(false);
+          return;
+        }
 
-        if (id) await physicalRepository.updateWeight(id, payload);
-        else await physicalRepository.createWeight(payload);
-      } else if (metric === 'pressao') {
-        const sys = Math.round(Number(systolic));
-        const dia = Math.round(Number(diastolic));
-        if (Number.isNaN(sys) || Number.isNaN(dia) || sys <= 0 || dia <= 0) return;
-
-        const payload = {
-          systolic: sys,
-          diastolic: dia,
+        await physicalRepository.createBloodPressure({
+          systolic: Math.round(sys),
+          diastolic: Math.round(dia),
           recorded_at: isoDate,
-          notes,
-        };
-
-        if (id) await physicalRepository.updateBloodPressure(id, payload);
-        else await physicalRepository.createBloodPressure(payload);
+          notes: cleanNotes,
+        });
       } else {
-        const heart = Math.round(Number(bpm));
-        if (Number.isNaN(heart) || heart <= 0) return;
+        const rate = Number(bpm);
+        if (!rate || rate <= 0) {
+          setErrorMessage('Informe uma frequência cardíaca válida em bpm.');
+          setSaving(false);
+          return;
+        }
 
-        const payload = {
-          bpm: heart,
+        await physicalRepository.createHeartRate({
+          bpm: Math.round(rate),
           recorded_at: isoDate,
-          notes,
-        };
-
-        if (id) await physicalRepository.updateHeartRate(id, payload);
-        else await physicalRepository.createHeartRate(payload);
+          notes: cleanNotes,
+        });
       }
 
-      navigate(`/saude-fisica?aba=${metric}`);
+      navigate('/saude-fisica', { replace: true });
+    } catch (error) {
+      console.error('Erro ao salvar registro físico:', error);
+      setErrorMessage('Não foi possível salvar o registro.');
     } finally {
       setSaving(false);
     }
-  };
+  }
 
   return (
-    <div className="space-y-4 pb-6">
+    <div className="space-y-5 px-5 pt-4 pb-24">
       <header className="flex items-center gap-3">
         <button
           type="button"
           onClick={() => navigate(-1)}
           aria-label="Voltar"
-          className="rounded-full bg-white p-2 text-slate-600 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800"
+          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-surface-container-low text-on-surface shadow-soft transition-colors hover:bg-surface-container"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-5 w-5" aria-hidden="true" />
         </button>
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-            {id ? 'Editar medição' : 'Nova medição física'}
+          <p className="text-xs font-semibold uppercase tracking-wider text-coral">
+            Medidas e sinais
+          </p>
+          <h1 className="font-display text-2xl text-on-surface">
+            Registrar saúde física
           </h1>
-          <p className="text-xs text-slate-500">Registro pessoal de acompanhamento</p>
         </div>
       </header>
 
-      {/* Seletor de tipo (apenas na criação) */}
-      {!id && (
-        <div className="grid grid-cols-3 gap-2">
-          {[
-            { key: 'peso', label: 'Peso / Medidas', icon: Scale },
-            { key: 'pressao', label: 'Pressão', icon: HeartPulse },
-            { key: 'frequencia', label: 'Batimentos', icon: Activity },
-          ].map(({ key, label, icon: Icon }) => {
-            const selected = metric === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setMetric(key as PhysicalMetricType)}
-                className={`flex flex-col items-center gap-1.5 rounded-2xl border p-3 text-xs font-semibold transition ${
-                  selected
-                    ? 'border-petrol-700 bg-petrol-50 text-petrol-800 dark:border-petrol-600 dark:bg-petrol-900/40 dark:text-petrol-100'
-                    : 'border-slate-200/70 bg-white text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                {label}
-              </button>
-            );
-          })}
+      {errorMessage && (
+        <div
+          role="alert"
+          className="rounded-xl bg-tint-coral p-4 text-xs font-semibold text-coral shadow-soft"
+        >
+          {errorMessage}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <section className="space-y-4 rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-              Data e horário da medição
-            </label>
-            <input
-              type="datetime-local"
-              value={recordedAt}
-              onChange={(e) => setRecordedAt(e.target.value)}
-              required
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            />
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+        {/* Tipo de medida */}
+        <section className="space-y-2 rounded-xl bg-surface-container-low p-4 shadow-soft">
+          <h2 className="text-xs font-semibold text-on-surface">
+            Tipo de registro
+          </h2>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'peso', label: 'Peso' },
+                { id: 'pressao', label: 'Pressão' },
+                { id: 'frequencia', label: 'Freq. card.' },
+              ] as const
+            ).map((opt) => {
+              const active = metricType === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setMetricType(opt.id)}
+                  className={`min-h-[44px] rounded-full px-3 py-2 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-coral text-coral-foreground'
+                      : 'bg-surface-container text-on-surface hover:bg-surface-container-high'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
+        </section>
 
-          {metric === 'peso' && (
+        {/* Campos específicos */}
+        <section className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft">
+          {metricType === 'peso' && (
             <>
+              <div>
+                <label
+                  htmlFor="phys-weight"
+                  className="block text-xs font-semibold text-on-surface"
+                >
+                  Peso (kg)
+                </label>
+                <input
+                  id="phys-weight"
+                  type="text"
+                  inputMode="decimal"
+                  value={weightKg}
+                  onChange={(e) => setWeightKg(e.target.value)}
+                  placeholder="Ex.: 72,4"
+                  required
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface placeholder:text-on-surface-variant"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                    Peso (kg) *
+                  <label
+                    htmlFor="phys-waist"
+                    className="block text-xs font-semibold text-on-surface"
+                  >
+                    Cintura (cm)
                   </label>
                   <input
-                    type="number"
-                    step="0.1"
-                    min="1"
-                    max="400"
-                    value={weightKg}
-                    onChange={(e) => setWeightKg(e.target.value)}
-                    required
-                    placeholder="Ex: 72.5"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                    id="phys-waist"
+                    type="text"
+                    inputMode="decimal"
+                    value={waistCm}
+                    onChange={(e) => setWaistCm(e.target.value)}
+                    placeholder="Opcional"
+                    className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                    Cintura (cm)
+                  <label
+                    htmlFor="phys-hip"
+                    className="block text-xs font-semibold text-on-surface"
+                  >
+                    Quadril (cm)
                   </label>
                   <input
-                    type="number"
-                    step="0.5"
-                    min="20"
-                    max="250"
-                    value={waistCm}
-                    onChange={(e) => setWaistCm(e.target.value)}
+                    id="phys-hip"
+                    type="text"
+                    inputMode="decimal"
+                    value={hipCm}
+                    onChange={(e) => setHipCm(e.target.value)}
                     placeholder="Opcional"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                    className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">
-                    Quadril (cm)
+                  <label
+                    htmlFor="phys-chest"
+                    className="block text-xs font-semibold text-on-surface"
+                  >
+                    Tórax / busto (cm)
                   </label>
                   <input
-                    type="number"
-                    step="0.5"
-                    value={hipCm}
-                    onChange={(e) => setHipCm(e.target.value)}
-                    placeholder="—"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">
-                    Tórax (cm)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.5"
+                    id="phys-chest"
+                    type="text"
+                    inputMode="decimal"
                     value={chestCm}
                     onChange={(e) => setChestCm(e.target.value)}
-                    placeholder="—"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                    placeholder="Opcional"
+                    className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
                   />
                 </div>
+
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">
+                  <label
+                    htmlFor="phys-arm"
+                    className="block text-xs font-semibold text-on-surface"
+                  >
                     Braço (cm)
                   </label>
                   <input
-                    type="number"
-                    step="0.5"
+                    id="phys-arm"
+                    type="text"
+                    inputMode="decimal"
                     value={armCm}
                     onChange={(e) => setArmCm(e.target.value)}
-                    placeholder="—"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                    placeholder="Opcional"
+                    className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
                   />
                 </div>
               </div>
             </>
           )}
 
-          {metric === 'pressao' && (
+          {metricType === 'pressao' && (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                  Sistólica (máx) *
+                <label
+                  htmlFor="phys-sys"
+                  className="block text-xs font-semibold text-on-surface"
+                >
+                  Sistólica (mmHg)
                 </label>
                 <input
+                  id="phys-sys"
                   type="number"
-                  min="40"
-                  max="260"
+                  min={50}
+                  max={300}
                   value={systolic}
                   onChange={(e) => setSystolic(e.target.value)}
+                  placeholder="Ex.: 120"
                   required
-                  placeholder="Ex: 120"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                  Diastólica (mín) *
+                <label
+                  htmlFor="phys-dia"
+                  className="block text-xs font-semibold text-on-surface"
+                >
+                  Diastólica (mmHg)
                 </label>
                 <input
+                  id="phys-dia"
                   type="number"
-                  min="20"
-                  max="180"
+                  min={30}
+                  max={200}
                   value={diastolic}
                   onChange={(e) => setDiastolic(e.target.value)}
+                  placeholder="Ex.: 80"
                   required
-                  placeholder="Ex: 80"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
                 />
               </div>
             </div>
           )}
 
-          {metric === 'frequencia' && (
+          {metricType === 'frequencia' && (
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                Batimentos por minuto (bpm) *
+              <label
+                htmlFor="phys-bpm"
+                className="block text-xs font-semibold text-on-surface"
+              >
+                Frequência cardíaca (bpm)
               </label>
               <input
+                id="phys-bpm"
                 type="number"
-                min="25"
-                max="240"
+                min={25}
+                max={250}
                 value={bpm}
                 onChange={(e) => setBpm(e.target.value)}
+                placeholder="Ex.: 72"
                 required
-                placeholder="Ex: 72"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
               />
             </div>
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
+            <label
+              htmlFor="phys-date"
+              className="block text-xs font-semibold text-on-surface"
+            >
+              Data e hora
+            </label>
+            <input
+              id="phys-date"
+              type="datetime-local"
+              value={recordedAt}
+              onChange={(e) => setRecordedAt(e.target.value)}
+              required
+              className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="phys-notes"
+              className="block text-xs font-semibold text-on-surface"
+            >
               Observações (opcional)
             </label>
             <textarea
+              id="phys-notes"
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ex: Em repouso, após caminhada, antes do café..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+              placeholder="Ex.: em repouso, após caminhada..."
+              className="mt-1.5 w-full rounded-xl border border-outline-variant bg-surface-container-lowest p-3.5 text-sm text-on-surface placeholder:text-on-surface-variant"
             />
           </div>
         </section>
@@ -364,11 +391,12 @@ export const PhysicalFormPage: React.FC = () => {
         <button
           type="submit"
           disabled={saving}
-          className="w-full rounded-2xl bg-petrol-700 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-petrol-800 active:scale-[0.99] disabled:opacity-50"
+          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container disabled:opacity-60"
         >
-          {saving ? 'Salvando...' : id ? 'Atualizar medição' : 'Salvar medição'}
+          <Save className="h-4 w-4" aria-hidden="true" />
+          <span>{saving ? 'Salvando...' : 'Salvar registro'}</span>
         </button>
       </form>
     </div>
   );
-};
+}

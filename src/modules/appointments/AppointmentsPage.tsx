@@ -1,257 +1,342 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { format } from 'date-fns';
+import { format, isAfter, isBefore, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
-  CalendarPlus,
+  Calendar as CalendarIcon,
   Clock,
+  Edit3,
   MapPin,
+  Plus,
+  Repeat,
   Stethoscope,
   Trash2,
-  Edit3,
-  RotateCcw,
-  AlertCircle,
-  Calendar,
 } from 'lucide-react';
 import { appointmentsRepository } from './repository';
 import type { AppointmentStatus, AppointmentWithDetails } from './types';
 
-const STATUS_BADGES: Record<
+type FilterTab = 'upcoming' | 'past' | 'all';
+
+const STATUS_BADGE: Record<
   AppointmentStatus,
-  { label: string; classes: string }
+  { label: string; className: string }
 > = {
   agendada: {
     label: 'Agendada',
-    classes: 'bg-petrol-50 text-petrol-700 dark:bg-petrol-900/50 dark:text-petrol-100',
+    className:
+      'bg-tint-slate text-tertiary border border-tertiary/20',
   },
   realizada: {
     label: 'Realizada',
-    classes: 'bg-sage-50 text-sage-600 dark:bg-sage-600/20 dark:text-sage-100',
+    className:
+      'bg-tint-sage text-success border border-success/20',
   },
   cancelada: {
     label: 'Cancelada',
-    classes: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+    className:
+      'bg-tint-coral text-coral border border-coral/20',
   },
   nao_compareceu: {
     label: 'Não compareceu',
-    classes: 'bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-200',
+    className:
+      'bg-surface-container-high text-on-surface-variant border border-outline-variant/60',
   },
 };
 
-export const AppointmentsPage: React.FC = () => {
+export function AppointmentsPage() {
   const [items, setItems] = useState<AppointmentWithDetails[]>([]);
-  const [filter, setFilter] = useState<'proximas' | 'historico'>('proximas');
-  const [deleteTarget, setDeleteTarget] = useState<AppointmentWithDetails | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<FilterTab>('upcoming');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [deleteTarget, setDeleteTarget] =
+    useState<AppointmentWithDetails | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const loadAppointments = async () => {
-    const data = await appointmentsRepository.listAppointments();
-    setItems(data);
-  };
-
-  useEffect(() => {
-    loadAppointments();
+  const loadAppointments = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await appointmentsRepository.listAppointments();
+      setItems(list);
+    } catch (error) {
+      console.error('Erro ao carregar consultas:', error);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const now = new Date();
+  useEffect(() => {
+    void loadAppointments();
+  }, [loadAppointments]);
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await appointmentsRepository.softDeleteAppointment(deleteTarget.id);
+      setDeleteTarget(null);
+      await loadAppointments();
+    } catch (error) {
+      console.error('Erro ao excluir consulta:', error);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const nowDate = new Date();
   const filtered = items
     .filter((item) => {
-      if (filter === 'proximas') {
-        return item.status === 'agendada' && new Date(item.date_time) >= now;
+      const dt = parseISO(item.date_time);
+      if (filter === 'upcoming') {
+        return isAfter(dt, nowDate) || format(dt, 'yyyy-MM-dd') === format(nowDate, 'yyyy-MM-dd');
       }
-      return item.status !== 'agendada' || new Date(item.date_time) < now;
+      if (filter === 'past') {
+        return isBefore(dt, nowDate) && format(dt, 'yyyy-MM-dd') !== format(nowDate, 'yyyy-MM-dd');
+      }
+      return true;
     })
-    .sort((a, b) =>
-      filter === 'proximas'
-        ? a.date_time.localeCompare(b.date_time)
-        : b.date_time.localeCompare(a.date_time)
+    .filter((item) =>
+      statusFilter === 'all' ? true : item.status === statusFilter
     );
 
-  const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-    await appointmentsRepository.deleteAppointment(deleteTarget.id);
-    setDeleteTarget(null);
-    loadAppointments();
-  };
-
   return (
-    <div className="space-y-4 pb-6">
-      <header className="flex items-center justify-between">
+    <div className="space-y-5 px-5 pt-4 pb-24">
+      <header className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Agenda</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Consultas, exames e retornos
+          <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
+            Agenda e consultas
           </p>
+          <h1 className="font-display text-2xl text-on-surface">
+            Consultas
+          </h1>
         </div>
+
         <Link
-          to="/agenda/nova"
-          className="flex items-center gap-1.5 rounded-2xl bg-petrol-700 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-petrol-800 active:scale-95"
+          to="/agenda/novo"
+          className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container"
         >
-          <CalendarPlus className="h-4 w-4" /> Nova consulta
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span>Nova consulta</span>
         </Link>
       </header>
 
-      {/* Abas de filtro */}
-      <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-200/70 p-1 dark:bg-slate-900">
-        <button
-          onClick={() => setFilter('proximas')}
-          className={`rounded-xl py-2 text-xs font-semibold transition ${
-            filter === 'proximas'
-              ? 'bg-white text-petrol-700 shadow-xs dark:bg-slate-800 dark:text-petrol-100'
-              : 'text-slate-500'
-          }`}
-        >
-          Próximas
-        </button>
-        <button
-          onClick={() => setFilter('historico')}
-          className={`rounded-xl py-2 text-xs font-semibold transition ${
-            filter === 'historico'
-              ? 'bg-white text-petrol-700 shadow-xs dark:bg-slate-800 dark:text-petrol-100'
-              : 'text-slate-500'
-          }`}
-        >
-          Histórico
-        </button>
+      <div
+        role="tablist"
+        aria-label="Filtrar consultas por período"
+        className="flex gap-2 overflow-x-auto pb-1"
+      >
+        {(
+          [
+            { id: 'upcoming', label: 'Próximas' },
+            { id: 'past', label: 'Anteriores' },
+            { id: 'all', label: 'Todas' },
+          ] as const
+        ).map((tab) => {
+          const active = filter === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setFilter(tab.id)}
+              className={`min-h-[44px] rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
+                active
+                  ? 'bg-tertiary text-tertiary-foreground'
+                  : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Lista cronológica */}
-      {filtered.length === 0 ? (
-        <div className="rounded-card bg-white p-8 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          <Calendar className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-700" />
-          <p className="mt-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
-            {filter === 'proximas'
-              ? 'Nenhuma consulta futura agendada'
-              : 'Nenhum registro no histórico'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Toque em "Nova consulta" para organizar seus próximos atendimentos.
-          </p>
-        </div>
-      ) : (
+      <div className="flex items-center gap-2">
+        <label
+          htmlFor="appointment-status-filter"
+          className="text-xs font-medium text-on-surface-variant"
+        >
+          Status:
+        </label>
+        <select
+          id="appointment-status-filter"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="min-h-[44px] rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 py-1.5 text-xs font-semibold text-on-surface"
+        >
+          <option value="all">Todos os status</option>
+          <option value="agendada">Agendada</option>
+          <option value="realizada">Realizada</option>
+          <option value="cancelada">Cancelada</option>
+          <option value="nao_compareceu">Não compareceu</option>
+        </select>
+      </div>
+
+      {loading ? (
         <div className="space-y-3">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-28 animate-pulse rounded-xl bg-surface-container-low"
+            />
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
+        <section className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-tint-slate text-tertiary">
+            <CalendarIcon className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-lg text-on-surface">
+            Nenhuma consulta por aqui
+          </h2>
+          <p className="mt-1 text-sm text-on-surface-variant">
+            Cadastre seus retornos, exames ou consultas para manter lembretes organizados.
+          </p>
+          <Link
+            to="/agenda/novo"
+            className="mt-4 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Agendar consulta</span>
+          </Link>
+        </section>
+      ) : (
+        <ul className="space-y-3">
           {filtered.map((item) => {
-            const badge = STATUS_BADGES[item.status];
-            const dateObj = new Date(item.date_time);
+            const dt = parseISO(item.date_time);
+            const badge = STATUS_BADGE[item.status] ?? STATUS_BADGE.agendada;
+
             return (
-              <article
+              <li
                 key={item.id}
-                className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800"
+                className="rounded-xl bg-surface-container-low p-4 shadow-soft"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span
-                      className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.classes}`}
-                    >
-                      {badge.label}
-                    </span>
-                    <h2 className="mt-1.5 text-base font-bold text-slate-900 dark:text-white">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${badge.className}`}
+                      >
+                        {badge.label}
+                      </span>
+
+                      {item.parent_title && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-surface-container px-2.5 py-0.5 text-xs font-medium text-on-surface-variant">
+                          <Repeat className="h-3 w-3" aria-hidden="true" />
+                          Retorno de {item.parent_title}
+                        </span>
+                      )}
+                    </div>
+
+                    <h2 className="mt-1.5 text-base font-semibold text-on-surface">
                       {item.title}
                     </h2>
                   </div>
-                  <div className="text-right">
-                    <p className="text-xs font-semibold capitalize text-petrol-700 dark:text-petrol-100">
-                      {format(dateObj, "dd 'de' MMM", { locale: ptBR })}
-                    </p>
-                    <p className="flex items-center justify-end gap-1 text-xs text-slate-500">
-                      <Clock className="h-3 w-3" /> {format(dateObj, 'HH:mm')}
-                    </p>
-                  </div>
-                </div>
 
-                {item.parent_title && (
-                  <p className="mt-1.5 flex items-center gap-1 text-xs text-slate-500">
-                    <RotateCcw className="h-3 w-3 text-petrol-600" /> Retorno de:{' '}
-                    <span className="font-medium">{item.parent_title}</span>
-                  </p>
-                )}
-
-                <div className="mt-3 space-y-1.5 text-xs text-slate-600 dark:text-slate-300">
-                  {item.doctor_name && (
-                    <p className="flex items-center gap-2">
-                      <Stethoscope className="h-3.5 w-3.5 shrink-0 text-petrol-600" />
-                      <span>
-                        {item.doctor_name}
-                        {item.doctor_specialty ? ` • ${item.doctor_specialty}` : ''}
-                      </span>
-                    </p>
-                  )}
-                  {item.location_name && (
-                    <p className="flex items-center gap-2">
-                      <MapPin className="h-3.5 w-3.5 shrink-0 text-petrol-600" />
-                      <span>
-                        {item.location_name}
-                        {item.location_address ? ` — ${item.location_address}` : ''}
-                      </span>
-                    </p>
-                  )}
-                </div>
-
-                {item.preparation && (
-                  <div className="mt-3 flex items-start gap-2 rounded-xl bg-amber-50/80 p-2.5 text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>
-                      <strong>Preparo:</strong> {item.preparation}
-                    </span>
-                  </div>
-                )}
-
-                {/* Ações do cartão */}
-                <div className="mt-3.5 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-                  <Link
-                    to={`/agenda/nova?retornoDe=${item.id}`}
-                    className="flex items-center gap-1 text-xs font-medium text-petrol-700 dark:text-petrol-100"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" /> Agendar retorno
-                  </Link>
-
-                  <div className="flex items-center gap-3">
+                  <div className="flex shrink-0 items-center gap-1">
                     <Link
-                      to={`/agenda/editar/${item.id}`}
-                      aria-label="Editar consulta"
-                      className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      to={`/agenda/${item.id}/editar`}
+                      aria-label={`Editar consulta ${item.title}`}
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
                     >
-                      <Edit3 className="h-4 w-4" />
+                      <Edit3 className="h-4 w-4" aria-hidden="true" />
                     </Link>
                     <button
                       type="button"
                       onClick={() => setDeleteTarget(item)}
-                      aria-label="Excluir consulta"
-                      className="text-slate-400 hover:text-rose-500"
+                      aria-label={`Excluir consulta ${item.title}`}
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-tint-coral hover:text-coral"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
-              </article>
+
+                <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-on-surface-variant">
+                  <span className="inline-flex items-center gap-1.5 font-tabular">
+                    <CalendarIcon className="h-3.5 w-3.5 text-tertiary" aria-hidden="true" />
+                    {format(dt, "dd/MM/yyyy", { locale: ptBR })}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-tabular">
+                    <Clock className="h-3.5 w-3.5 text-tertiary" aria-hidden="true" />
+                    {format(dt, "HH:mm", { locale: ptBR })}
+                  </span>
+                  {item.reminder_minutes !== null &&
+                    item.reminder_minutes !== undefined && (
+                      <span className="inline-flex items-center gap-1 font-tabular text-tertiary">
+                        Lembrete: {item.reminder_minutes} min antes
+                      </span>
+                    )}
+                </div>
+
+                {(item.doctor_name || item.location_name) && (
+                  <div className="mt-2.5 space-y-1 border-t border-outline-variant/40 pt-2.5 text-xs text-on-surface-variant">
+                    {item.doctor_name && (
+                      <p className="flex items-center gap-1.5">
+                        <Stethoscope className="h-3.5 w-3.5 shrink-0 text-tertiary" aria-hidden="true" />
+                        <span>
+                          {item.doctor_name}
+                          {item.doctor_specialty ? ` • ${item.doctor_specialty}` : ''}
+                        </span>
+                      </p>
+                    )}
+                    {item.location_name && (
+                      <p className="flex items-center gap-1.5">
+                        <MapPin className="h-3.5 w-3.5 shrink-0 text-tertiary" aria-hidden="true" />
+                        <span>
+                          {item.location_name}
+                          {item.location_address ? ` — ${item.location_address}` : ''}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {item.preparation && (
+                  <p className="mt-2 rounded-lg bg-surface-container px-3 py-2 text-xs text-on-surface-variant">
+                    <span className="font-semibold text-on-surface">Preparo: </span>
+                    {item.preparation}
+                  </p>
+                )}
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
-      {/* Modal de confirmação de exclusão */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl dark:bg-slate-900">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Excluir consulta?
-            </h3>
-            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              Tem certeza que deseja remover <strong>{deleteTarget.title}</strong>?
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-appointment-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+            <h2
+              id="delete-appointment-title"
+              className="font-display text-lg text-on-surface"
+            >
+              Remover consulta?
+            </h2>
+            <p className="mt-1.5 text-sm text-on-surface-variant">
+              A consulta &ldquo;{deleteTarget.title}&rdquo; será removida da sua agenda ativa e o lembrete local será cancelado.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="min-h-[44px] rounded-full bg-surface-container px-4 py-2 text-sm font-semibold text-on-surface"
               >
-                Cancelar
+                Manter
               </button>
               <button
                 type="button"
-                onClick={handleConfirmDelete}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[44px] rounded-full bg-coral px-4 py-2 text-sm font-semibold text-coral-foreground disabled:opacity-60"
               >
-                Excluir
+                {deleting ? 'Removendo...' : 'Remover'}
               </button>
             </div>
           </div>
@@ -259,4 +344,4 @@ export const AppointmentsPage: React.FC = () => {
       )}
     </div>
   );
-};
+}

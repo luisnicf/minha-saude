@@ -1,64 +1,165 @@
-import React from 'react';
-import { X, Smile, Moon, Pill, CalendarPlus, Activity, BookOpen } from 'lucide-react';
+import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import {
+  Activity,
+  BookOpen,
+  CalendarPlus,
+  FilePlus2,
+  Moon,
+  Pill,
+  Smile,
+  X,
+} from 'lucide-react';
 
 interface QuickActionSheetProps {
-  isOpen: boolean;
+  open: boolean;
   onClose: () => void;
 }
 
-const ACTIONS = [
-  { label: 'Registrar humor', icon: Smile, path: '/humor/novo', color: 'bg-petrol-50 text-petrol-700 dark:bg-petrol-900/40 dark:text-petrol-100' },
-  { label: 'Registrar sono', icon: Moon, path: '/sono/novo', color: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-200' },
-  { label: 'Registrar medicamento', icon: Pill, path: '/medicamentos/registrar', color: 'bg-sage-50 text-sage-600 dark:bg-sage-600/20 dark:text-sage-100' },
-  { label: 'Cadastrar consulta', icon: CalendarPlus, path: '/agenda/nova', color: 'bg-sky-50 text-sky-700 dark:bg-sky-900/40 dark:text-sky-200' },
-  { label: 'Registrar sintoma', icon: Activity, path: '/saude-fisica/novo', color: 'bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-200' },
-  { label: 'Criar anotação', icon: BookOpen, path: '/diario/novo', color: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200' },
+interface QuickActionItem {
+  label: string;
+  subtitle: string;
+  to: string;
+  icon: typeof Smile;
+  iconStyle: string;
+}
+
+const QUICK_ACTIONS: QuickActionItem[] = [
+  {
+    label: 'Registrar humor',
+    subtitle: 'Como você está se sentindo agora',
+    to: '/humor/novo',
+    icon: Smile,
+    iconStyle: 'bg-tint-lavender text-secondary',
+  },
+  {
+    label: 'Registrar sono',
+    subtitle: 'Duração e descanso da última noite',
+    to: '/sono/novo',
+    icon: Moon,
+    iconStyle: 'bg-tint-lavender text-secondary',
+  },
+  {
+    label: 'Novo medicamento',
+    subtitle: 'Adicionar dose ou horário recorrente',
+    to: '/medicamentos/novo',
+    icon: Pill,
+    iconStyle: 'bg-tint-sage text-primary',
+  },
+  {
+    label: 'Nova consulta',
+    subtitle: 'Agendar retorno ou atendimento',
+    to: '/agenda/novo',
+    icon: CalendarPlus,
+    iconStyle: 'bg-tint-slate text-tertiary',
+  },
+  {
+    label: 'Adicionar exame',
+    subtitle: 'Registrar resultado ou anexar arquivo',
+    to: '/exames/novo',
+    icon: FilePlus2,
+    iconStyle: 'bg-tint-slate text-tertiary',
+  },
+  {
+    label: 'Saúde física',
+    subtitle: 'Peso, pressão arterial ou frequência',
+    to: '/saude-fisica/novo',
+    icon: Activity,
+    iconStyle: 'bg-tint-coral text-coral',
+  },
+  {
+    label: 'Registrar sintoma ou nota',
+    subtitle: 'Anotação no diário com marcadores',
+    to: '/diario/novo',
+    icon: BookOpen,
+    iconStyle: 'bg-tint-coral text-coral',
+  },
 ];
 
-export const QuickActionSheet: React.FC<QuickActionSheetProps> = ({ isOpen, onClose }) => {
+export function QuickActionSheet({ open, onClose }: QuickActionSheetProps) {
   const navigate = useNavigate();
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!open) return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  function handleSelect(to: string) {
+    onClose();
+    navigate(to);
+  }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-xs" onClick={onClose}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Ações de registro rápido"
+      className="fixed inset-0 z-40 flex items-end justify-center bg-on-surface/40 sm:items-center sm:p-5"
+      onClick={onClose}
+    >
       <div
-        className="w-full max-w-md rounded-t-3xl bg-white p-6 pb-8 shadow-xl dark:bg-slate-900"
+        className="w-full max-w-lg rounded-t-2xl bg-surface-container-lowest p-5 shadow-soft-elevated sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-5 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100">Registro rápido</h2>
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg text-on-surface">
+              Registro rápido
+            </h2>
+            <p className="text-xs text-on-surface-variant">
+              Escolha o que você deseja adicionar agora
+            </p>
+          </div>
+
           <button
+            type="button"
             onClick={onClose}
-            aria-label="Fechar"
-            className="rounded-full p-2 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            aria-label="Fechar menu de registro rápido"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-surface-container text-on-surface transition-colors hover:bg-surface-container-high"
           >
-            <X className="h-5 w-5" />
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          {ACTIONS.map((action) => {
-            const Icon = action.icon;
+        <ul className="max-h-[65vh] space-y-2 overflow-y-auto pr-0.5">
+          {QUICK_ACTIONS.map((action) => {
+            const IconComponent = action.icon;
             return (
-              <button
-                key={action.label}
-                onClick={() => {
-                  onClose();
-                  navigate(action.path);
-                }}
-                className="flex items-center gap-3 rounded-2xl border border-slate-100 p-3.5 text-left transition active:scale-95 dark:border-slate-800"
-              >
-                <span className={`rounded-xl p-2.5 ${action.color}`}>
-                  <Icon className="h-5 w-5" />
-                </span>
-                <span className="text-sm font-medium text-slate-700 dark:text-slate-200">{action.label}</span>
-              </button>
+              <li key={action.label}>
+                <button
+                  type="button"
+                  onClick={() => handleSelect(action.to)}
+                  className="flex min-h-[48px] w-full items-center gap-3.5 rounded-xl bg-surface-container-low p-3 text-left transition-colors hover:bg-surface-container"
+                >
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${action.iconStyle}`}
+                  >
+                    <IconComponent className="h-5 w-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-on-surface">
+                      {action.label}
+                    </p>
+                    <p className="text-xs text-on-surface-variant">
+                      {action.subtitle}
+                    </p>
+                  </div>
+                </button>
+              </li>
             );
           })}
-        </div>
+        </ul>
       </div>
     </div>
   );
-};
+}

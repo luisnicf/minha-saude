@@ -1,410 +1,458 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Paperclip, FileText, Image, Trash2 } from 'lucide-react';
-import { examsRepository } from './repository';
-import {
-  EXAM_CATEGORIES,
-  type ExamAttachment,
-  type ExamStatus,
-} from './types';
+import { format } from 'date-fns';
+import { ArrowLeft, Paperclip, Save, Trash2 } from 'lucide-react';
+import { formatFileSize } from '../../core/storage/attachmentStorage';
 import { appointmentsRepository } from '../appointments/repository';
 import type {
   AppointmentWithDetails,
   Doctor,
   Location,
 } from '../appointments/types';
-import { formatFileSize } from '../../core/storage/attachmentStorage';
+import { examsRepository } from './repository';
+import {
+  EXAM_CATEGORIES,
+  type ExamAttachment,
+  type ExamStatus,
+} from './types';
 
-const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB por arquivo
+const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
 
-export const ExamFormPage: React.FC = () => {
-  const navigate = useNavigate();
+function todayDateInput(): string {
+  return format(new Date(), 'yyyy-MM-dd');
+}
+
+export function ExamFormPage() {
   const { id } = useParams<{ id: string }>();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  const [name, setName] = useState('');
-  const [category, setCategory] = useState(EXAM_CATEGORIES[0]);
-  const [status, setStatus] = useState<ExamStatus>('solicitado');
-  const [requestedAt, setRequestedAt] = useState('');
-  const [performedAt, setPerformedAt] = useState('');
-  const [doctorId, setDoctorId] = useState('');
-  const [locationId, setLocationId] = useState('');
-  const [appointmentId, setAppointmentId] = useState('');
-  const [notes, setNotes] = useState('');
+  const navigate = useNavigate();
+  const isEditing = Boolean(id);
 
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
   const [appointments, setAppointments] = useState<AppointmentWithDetails[]>([]);
 
-  const [existingAttachments, setExistingAttachments] = useState<ExamAttachment[]>([]);
-  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
-  const [fileError, setFileError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState(EXAM_CATEGORIES[0]);
+  const [status, setStatus] = useState<ExamStatus>('resultado_disponivel');
+  const [requestedAt, setRequestedAt] = useState('');
+  const [performedAt, setPerformedAt] = useState(() => todayDateInput());
+  const [doctorId, setDoctorId] = useState('');
+  const [locationId, setLocationId] = useState('');
+  const [appointmentId, setAppointmentId] = useState('');
+  const [notes, setNotes] = useState('');
 
-  useEffect(() => {
-    Promise.all([
-      appointmentsRepository.listDoctors(),
-      appointmentsRepository.listLocations(),
-      appointmentsRepository.listAppointments(),
-    ]).then(([docs, locs, apps]) => {
+  const [existingAttachments, setExistingAttachments] = useState<ExamAttachment[]>([]);
+  const [newFiles, setNewFiles] = useState<File[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const loadForm = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [docs, locs, appts] = await Promise.all([
+        appointmentsRepository.listDoctors(),
+        appointmentsRepository.listLocations(),
+        appointmentsRepository.listAppointments(),
+      ]);
       setDoctors(docs);
       setLocations(locs);
-      setAppointments(apps);
-    });
+      setAppointments(appts);
 
-    if (!id) return;
-    examsRepository.getById(id).then((existing) => {
-      if (!existing) return;
-      setName(existing.name);
-      setCategory(existing.category ?? EXAM_CATEGORIES[0]);
-      setStatus(existing.status);
-      setRequestedAt(existing.requested_at ?? '');
-      setPerformedAt(existing.performed_at ?? '');
-      setDoctorId(existing.doctor_id ?? '');
-      setLocationId(existing.location_id ?? '');
-      setAppointmentId(existing.appointment_id ?? '');
-      setNotes(existing.notes ?? '');
-      setExistingAttachments(existing.attachments);
-    });
+      if (id) {
+        const exam = await examsRepository.getById(id);
+        if (!exam) {
+          setErrorMessage('Exame não encontrado.');
+          return;
+        }
+        setName(exam.name);
+        setCategory(exam.category || EXAM_CATEGORIES[0]);
+        setStatus(exam.status);
+        setRequestedAt(exam.requested_at ? exam.requested_at.slice(0, 10) : '');
+        setPerformedAt(exam.performed_at ? exam.performed_at.slice(0, 10) : '');
+        setDoctorId(exam.doctor_id ?? '');
+        setLocationId(exam.location_id ?? '');
+        setAppointmentId(exam.appointment_id ?? '');
+        setNotes(exam.notes ?? '');
+        setExistingAttachments(exam.attachments);
+      }
+    } catch (error) {
+      console.error('Erro ao carregar formulário de exame:', error);
+      setErrorMessage('Não foi possível carregar os dados do exame.');
+    } finally {
+      setLoading(false);
+    }
   }, [id]);
 
-  const handleFilesSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = Array.from(e.target.files ?? []);
-    setFileError(null);
+  useEffect(() => {
+    void loadForm();
+  }, [loadForm]);
 
+  function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const selected = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (selected.length === 0) return;
+
+    setErrorMessage(null);
     const valid: File[] = [];
+
     for (const file of selected) {
-      if (file.size > MAX_FILE_BYTES) {
-        setFileError(`"${file.name}" excede o limite de 15 MB por arquivo.`);
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        setErrorMessage(
+          `O arquivo "${file.name}" excede o limite de 15 MB por anexo.`
+        );
         continue;
       }
       valid.push(file);
     }
 
-    if (valid.length > 0) {
-      setPendingFiles((prev) => [...prev, ...valid]);
-      if (status === 'solicitado' || status === 'agendado') {
-        setStatus('resultado_disponivel');
-      }
+    setNewFiles((prev) => [...prev, ...valid]);
+  }
+
+  function handleRemovePendingFile(index: number) {
+    setNewFiles((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  async function handleDeleteExistingAttachment(att: ExamAttachment) {
+    try {
+      await examsRepository.removeAttachment(att);
+      setExistingAttachments((prev) => prev.filter((a) => a.id !== att.id));
+    } catch (error) {
+      console.error('Erro ao remover anexo:', error);
+      setErrorMessage('Não foi possível remover o anexo.');
     }
-    e.target.value = '';
-  };
+  }
 
-  const handleRemovePending = (index: number) => {
-    setPendingFiles((prev) => prev.filter((_, idx) => idx !== index));
-  };
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setErrorMessage(null);
 
-  const handleRemoveExisting = async (att: ExamAttachment) => {
-    await examsRepository.removeAttachment(att);
-    setExistingAttachments((prev) => prev.filter((item) => item.id !== att.id));
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      setErrorMessage('Informe o nome do exame.');
+      return;
+    }
 
     setSaving(true);
     try {
       const payload = {
-        name,
-        category,
+        name: name.trim(),
+        category: category || undefined,
+        status,
         requested_at: requestedAt || null,
         performed_at: performedAt || null,
-        location_id: locationId || null,
         doctor_id: doctorId || null,
+        location_id: locationId || null,
         appointment_id: appointmentId || null,
-        status,
-        notes,
+        notes: notes.trim() || undefined,
       };
 
-      if (id) {
-        await examsRepository.update(id, payload, pendingFiles);
+      if (isEditing && id) {
+        await examsRepository.update(id, payload, newFiles);
       } else {
-        await examsRepository.create(payload, pendingFiles);
+        await examsRepository.create(payload, newFiles);
       }
-      navigate('/exames');
+
+      navigate('/exames', { replace: true });
+    } catch (error) {
+      console.error('Erro ao salvar exame:', error);
+      setErrorMessage('Não foi possível salvar o exame.');
     } finally {
       setSaving(false);
     }
-  };
+  }
 
   return (
-    <div className="space-y-4 pb-6">
+    <div className="space-y-5 px-5 pt-4 pb-24">
       <header className="flex items-center gap-3">
         <button
           type="button"
           onClick={() => navigate(-1)}
           aria-label="Voltar"
-          className="rounded-full bg-white p-2 text-slate-600 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800"
+          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-surface-container-low text-on-surface shadow-soft transition-colors hover:bg-surface-container"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-5 w-5" aria-hidden="true" />
         </button>
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-            {id ? 'Editar exame' : 'Novo exame'}
-          </h1>
-          <p className="text-xs text-slate-500">
-            Organize pedidos, datas e resultados em PDF ou foto
+          <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
+            Registros e anexos
           </p>
+          <h1 className="font-display text-2xl text-on-surface">
+            {isEditing ? 'Editar exame' : 'Novo exame'}
+          </h1>
         </div>
       </header>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <section className="space-y-4 rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-              Nome do exame *
-            </label>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              placeholder="Ex: Hemograma completo, Ultrassom abdominal"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
+      {errorMessage && (
+        <div
+          role="alert"
+          className="rounded-xl bg-tint-coral p-4 text-xs font-semibold text-coral shadow-soft"
+        >
+          {errorMessage}
+        </div>
+      )}
 
-          <div className="grid grid-cols-2 gap-3">
+      {loading ? (
+        <div className="h-56 animate-pulse rounded-xl bg-surface-container-low" />
+      ) : (
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+          <section className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft">
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                Categoria
+              <label
+                htmlFor="exam-name"
+                className="block text-xs font-semibold text-on-surface"
+              >
+                Nome do exame
+              </label>
+              <input
+                id="exam-name"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ex.: Hemograma completo, Eletrocardiograma..."
+                required
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface placeholder:text-on-surface-variant"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="exam-category"
+                  className="block text-xs font-semibold text-on-surface"
+                >
+                  Categoria
+                </label>
+                <select
+                  id="exam-category"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
+                >
+                  {EXAM_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="exam-status"
+                  className="block text-xs font-semibold text-on-surface"
+                >
+                  Etapa
+                </label>
+                <select
+                  id="exam-status"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as ExamStatus)}
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
+                >
+                  <option value="solicitado">Solicitado</option>
+                  <option value="agendado">Agendado</option>
+                  <option value="realizado">Realizado</option>
+                  <option value="resultado_disponivel">Resultado disponível</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="exam-requested"
+                  className="block text-xs font-semibold text-on-surface"
+                >
+                  Data de solicitação (opcional)
+                </label>
+                <input
+                  id="exam-requested"
+                  type="date"
+                  value={requestedAt}
+                  onChange={(e) => setRequestedAt(e.target.value)}
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="exam-performed"
+                  className="block text-xs font-semibold text-on-surface"
+                >
+                  Data de realização (opcional)
+                </label>
+                <input
+                  id="exam-performed"
+                  type="date"
+                  value={performedAt}
+                  onChange={(e) => setPerformedAt(e.target.value)}
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft">
+            <div>
+              <label
+                htmlFor="exam-location"
+                className="block text-xs font-semibold text-on-surface"
+              >
+                Local ou laboratório (opcional)
               </label>
               <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                id="exam-location"
+                value={locationId}
+                onChange={(e) => setLocationId(e.target.value)}
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
               >
-                {EXAM_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
+                <option value="">Não informado</option>
+                {locations.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
                   </option>
                 ))}
               </select>
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                Status
-              </label>
-              <select
-                value={status}
-                onChange={(e) => setStatus(e.target.value as ExamStatus)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+              <label
+                htmlFor="exam-doctor"
+                className="block text-xs font-semibold text-on-surface"
               >
-                <option value="solicitado">Solicitado</option>
-                <option value="agendado">Agendado</option>
-                <option value="realizado">Realizado</option>
-                <option value="resultado_disponivel">Resultado disponível</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                Data do pedido
-              </label>
-              <input
-                type="date"
-                value={requestedAt}
-                onChange={(e) => setRequestedAt(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                Data de realização
-              </label>
-              <input
-                type="date"
-                value={performedAt}
-                onChange={(e) => setPerformedAt(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* Vínculos opcionais */}
-        <section className="space-y-4 rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-              Laboratório / Clínica (opcional)
-            </label>
-            <select
-              value={locationId}
-              onChange={(e) => setLocationId(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            >
-              <option value="">Nenhum selecionado</option>
-              {locations.map((loc) => (
-                <option key={loc.id} value={loc.id}>
-                  {loc.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                Médico solicitante
+                Profissional solicitante (opcional)
               </label>
               <select
+                id="exam-doctor"
                 value={doctorId}
                 onChange={(e) => setDoctorId(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
               >
-                <option value="">Opcional</option>
-                {doctors.map((doc) => (
-                  <option key={doc.id} value={doc.id}>
-                    {doc.name}
+                <option value="">Não informado</option>
+                {doctors.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
                   </option>
                 ))}
               </select>
             </div>
 
+            {appointments.length > 0 && (
+              <div>
+                <label
+                  htmlFor="exam-appt"
+                  className="block text-xs font-semibold text-on-surface"
+                >
+                  Vincular a uma consulta (opcional)
+                </label>
+                <select
+                  id="exam-appt"
+                  value={appointmentId}
+                  onChange={(e) => setAppointmentId(e.target.value)}
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
+                >
+                  <option value="">Nenhuma consulta vinculada</option>
+                  {appointments.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                Consulta vinculada
+              <label
+                htmlFor="exam-notes"
+                className="block text-xs font-semibold text-on-surface"
+              >
+                Observações ou anotações pessoais (opcional)
               </label>
-              <select
-                value={appointmentId}
-                onChange={(e) => setAppointmentId(e.target.value)}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-              >
-                <option value="">Opcional</option>
-                {appointments.map((app) => (
-                  <option key={app.id} value={app.id}>
-                    {app.title}
-                  </option>
-                ))}
-              </select>
+              <textarea
+                id="exam-notes"
+                rows={3}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Ex.: pontos para comentar na próxima consulta..."
+                className="mt-1.5 w-full rounded-xl border border-outline-variant bg-surface-container-lowest p-3.5 text-sm text-on-surface placeholder:text-on-surface-variant"
+              />
             </div>
-          </div>
+          </section>
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-              Observações / Resumo pessoal
+          <section className="space-y-3 rounded-xl bg-surface-container-low p-4 shadow-soft">
+            <h2 className="text-sm font-semibold text-on-surface">
+              Anexos locais (PDF ou imagem, até 15 MB)
+            </h2>
+
+            <label className="flex min-h-[48px] cursor-pointer items-center justify-center gap-2 rounded-full bg-surface-container px-4 py-2.5 text-xs font-semibold text-on-surface transition-colors hover:bg-surface-container-high">
+              <Paperclip className="h-4 w-4 text-tertiary" aria-hidden="true" />
+              <span>Selecionar arquivo</span>
+              <input
+                type="file"
+                multiple
+                accept="application/pdf,image/*"
+                onChange={handleFileChange}
+                className="hidden"
+              />
             </label>
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ex: Protocolo do laboratório, pontos para comentar com o médico..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
-        </section>
 
-        {/* Anexos Offline (PDFs e Fotos) */}
-        <section className="space-y-3 rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-xs font-semibold uppercase text-slate-500">
-                Anexos (PDF ou Imagem)
-              </h2>
-              <p className="text-[11px] text-slate-400">
-                Salvos offline no seu aparelho (máx. 15 MB/arquivo)
-              </p>
-            </div>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/pdf,image/*"
-              multiple
-              onChange={handleFilesSelected}
-              className="hidden"
-            />
-
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1.5 rounded-xl bg-petrol-50 px-3 py-2 text-xs font-semibold text-petrol-700 hover:bg-petrol-100 dark:bg-petrol-900/40 dark:text-petrol-100"
-            >
-              <Paperclip className="h-3.5 w-3.5" /> Anexar
-            </button>
-          </div>
-
-          {fileError && <p className="text-xs text-rose-500">{fileError}</p>}
-
-          {existingAttachments.length === 0 && pendingFiles.length === 0 ? (
-            <p className="rounded-xl bg-slate-50 py-4 text-center text-xs text-slate-400 dark:bg-slate-950">
-              Nenhum laudo ou pedido anexado ainda.
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {existingAttachments.map((att) => (
-                <div
-                  key={att.id}
-                  className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs dark:bg-slate-950"
-                >
-                  <div className="flex items-center gap-2 truncate">
-                    {att.mime_type.startsWith('image/') ? (
-                      <Image className="h-4 w-4 shrink-0 text-petrol-600" />
-                    ) : (
-                      <FileText className="h-4 w-4 shrink-0 text-rose-500" />
-                    )}
-                    <span className="truncate font-medium text-slate-700 dark:text-slate-200">
-                      {att.file_name}
-                    </span>
-                    <span className="shrink-0 text-[11px] text-slate-400">
-                      ({formatFileSize(att.file_size)})
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveExisting(att)}
-                    aria-label="Remover anexo"
-                    className="ml-2 text-slate-400 hover:text-rose-500"
+            {existingAttachments.length > 0 && (
+              <ul className="space-y-2">
+                {existingAttachments.map((att) => (
+                  <li
+                    key={att.id}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-surface-container px-3 py-2 text-xs"
                   >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
+                    <span className="truncate font-medium text-on-surface">
+                      {att.file_name} ({formatFileSize(att.file_size)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteExistingAttachment(att)}
+                      aria-label={`Remover anexo ${att.file_name}`}
+                      className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-on-surface-variant hover:bg-tint-coral hover:text-coral"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
 
-              {pendingFiles.map((file, idx) => (
-                <div
-                  key={`${file.name}-${idx}`}
-                  className="flex items-center justify-between rounded-xl border border-petrol-700/25 bg-petrol-50/40 px-3 py-2 text-xs dark:bg-petrol-900/20"
-                >
-                  <div className="flex items-center gap-2 truncate">
-                    {file.type.startsWith('image/') ? (
-                      <Image className="h-4 w-4 shrink-0 text-petrol-600" />
-                    ) : (
-                      <FileText className="h-4 w-4 shrink-0 text-rose-500" />
-                    )}
-                    <span className="truncate font-medium text-slate-800 dark:text-slate-100">
-                      {file.name}
-                    </span>
-                    <span className="shrink-0 text-[11px] text-slate-400">
-                      ({formatFileSize(file.size)})
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleRemovePending(idx)}
-                    aria-label="Remover arquivo pendente"
-                    className="ml-2 text-slate-400 hover:text-rose-500"
+            {newFiles.length > 0 && (
+              <ul className="space-y-2">
+                {newFiles.map((file, idx) => (
+                  <li
+                    key={`${file.name}-${idx}`}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-tint-slate px-3 py-2 text-xs text-tertiary"
                   >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
+                    <span className="truncate font-medium">
+                      {file.name} ({formatFileSize(file.size)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePendingFile(idx)}
+                      className="min-h-[36px] rounded-full px-2.5 text-xs font-semibold hover:bg-tertiary/10"
+                    >
+                      Remover
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
-        <button
-          type="submit"
-          disabled={saving}
-          className="w-full rounded-2xl bg-petrol-700 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-petrol-800 active:scale-[0.99] disabled:opacity-50"
-        >
-          {saving ? 'Salvando...' : id ? 'Atualizar exame' : 'Salvar exame'}
-        </button>
-      </form>
+          <button
+            type="submit"
+            disabled={saving}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container disabled:opacity-60"
+          >
+            <Save className="h-4 w-4" aria-hidden="true" />
+            <span>{saving ? 'Salvando...' : 'Salvar exame'}</span>
+          </button>
+        </form>
+      )}
     </div>
   );
-};
+}

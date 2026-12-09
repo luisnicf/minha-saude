@@ -81,6 +81,75 @@ export const notificationService = {
     }
   },
 
+  async scheduleAppointmentReminder(appointment: {
+    id: string;
+    title: string;
+    date_time: string;
+    reminder_minutes?: number | null;
+    status?: string;
+    location_name?: string | null;
+  }): Promise<void> {
+    await this.cancelAppointmentReminder(appointment.id);
+
+    if (!Capacitor.isNativePlatform()) return;
+    if (appointment.status && appointment.status !== 'agendada') return;
+    if (
+      appointment.reminder_minutes === null ||
+      appointment.reminder_minutes === undefined ||
+      appointment.reminder_minutes < 0
+    ) {
+      return;
+    }
+
+    const appointmentDate = new Date(appointment.date_time);
+    if (Number.isNaN(appointmentDate.getTime())) return;
+
+    const triggerAt = new Date(
+      appointmentDate.getTime() - appointment.reminder_minutes * 60 * 1000
+    );
+    if (triggerAt.getTime() <= Date.now()) return;
+
+    const granted = await this.requestPermissions();
+    if (!granted) return;
+
+    const locationSuffix = appointment.location_name
+      ? ` em ${appointment.location_name}`
+      : '';
+    const bodyText =
+      appointment.reminder_minutes === 0
+        ? `${appointment.title}${locationSuffix} começa agora.`
+        : `${appointment.title}${locationSuffix} em ${appointment.reminder_minutes} min.`;
+
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: hashToNotificationId(`appt-${appointment.id}`),
+          title: 'Lembrete de consulta',
+          body: bodyText,
+          schedule: {
+            at: triggerAt,
+            allowWhileIdle: true,
+          },
+          extra: {
+            type: 'appointment',
+            appointmentId: appointment.id,
+          },
+        },
+      ],
+    });
+  },
+
+  async cancelAppointmentReminder(appointmentId: string): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    try {
+      await LocalNotifications.cancel({
+        notifications: [{ id: hashToNotificationId(`appt-${appointmentId}`) }],
+      });
+    } catch (error) {
+      console.error('Erro ao cancelar lembrete de consulta:', error);
+    }
+  },
+
   async snoozeMedicationReminder(
     med: { id: string; name: string; dosage: string },
     minutes = 15

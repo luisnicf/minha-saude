@@ -1,338 +1,360 @@
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { format } from 'date-fns';
+import { format, parseISO } from 'date-fns';
+import { ptBR } from 'date-fns/locale';
 import {
-  Plus,
-  FileText,
-  Image,
-  Search,
   Edit3,
+  Eye,
+  FileText,
+  Paperclip,
+  Plus,
+  Search,
   Trash2,
-  MapPin,
-  Stethoscope,
   X,
-  Download,
 } from 'lucide-react';
+import { attachmentStorage, formatFileSize } from '../../core/storage/attachmentStorage';
 import { examsRepository } from './repository';
 import {
+  EXAM_CATEGORIES,
   EXAM_STATUS_META,
   type ExamAttachment,
-  type ExamStatus,
   type ExamWithDetails,
 } from './types';
-import {
-  attachmentStorage,
-  formatFileSize,
-} from '../../core/storage/attachmentStorage';
 
-function formatIsoDateOnly(iso?: string | null): string {
-  if (!iso) return '';
-  const [y, m, d] = iso.split('-');
-  if (!y || !m || !d) return format(new Date(iso), 'dd/MM/yyyy');
-  return `${d}/${m}/${y}`;
-}
-
-export const ExamsPage: React.FC = () => {
+export function ExamsPage() {
   const [exams, setExams] = useState<ExamWithDetails[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'todos' | ExamStatus>('todos');
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [deleteTarget, setDeleteTarget] = useState<ExamWithDetails | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  // Estado do visualizador de anexo
-  const [previewAttachment, setPreviewAttachment] = useState<{
-    attachment: ExamAttachment;
-    objectUrl: string;
-  } | null>(null);
+  const [previewAttachment, setPreviewAttachment] =
+    useState<ExamAttachment | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
-  const loadExams = async () => {
-    const data = await examsRepository.listExams();
-    setExams(data);
-  };
-
-  useEffect(() => {
-    loadExams();
+  const loadExams = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await examsRepository.listExams();
+      setExams(list);
+    } catch (error) {
+      console.error('Erro ao carregar exames:', error);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
+    void loadExams();
+  }, [loadExams]);
+
+  useEffect(() => {
     return () => {
-      if (previewAttachment) {
-        URL.revokeObjectURL(previewAttachment.objectUrl);
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
       }
     };
-  }, [previewAttachment]);
+  }, [previewUrl]);
 
-  const handleOpenAttachment = async (att: ExamAttachment) => {
+  async function handleOpenPreview(att: ExamAttachment) {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
+    }
+    setPreviewAttachment(att);
     const blob = await attachmentStorage.getFileBlob(att.file_path, att.mime_type);
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    setPreviewAttachment({ attachment: att, objectUrl: url });
-  };
+    if (blob) {
+      setPreviewUrl(URL.createObjectURL(blob));
+    }
+  }
 
-  const handleClosePreview = () => {
-    if (previewAttachment) {
-      URL.revokeObjectURL(previewAttachment.objectUrl);
+  function handleClosePreview() {
+    if (previewUrl) {
+      URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(null);
     }
     setPreviewAttachment(null);
-  };
+  }
 
-  const handleConfirmDelete = async () => {
+  async function handleConfirmDelete() {
     if (!deleteTarget) return;
-    await examsRepository.delete(deleteTarget.id);
-    setDeleteTarget(null);
-    loadExams();
-  };
+    setDeleting(true);
+    try {
+      await examsRepository.delete(deleteTarget.id);
+      setDeleteTarget(null);
+      await loadExams();
+    } catch (error) {
+      console.error('Erro ao remover exame:', error);
+    } finally {
+      setDeleting(false);
+    }
+  }
 
-  const term = searchQuery.trim().toLowerCase();
-  const filtered = exams.filter((exam) => {
-    if (statusFilter !== 'todos' && exam.status !== statusFilter) return false;
-    if (!term) return true;
-    return (
-      exam.name.toLowerCase().includes(term) ||
-      (exam.category ?? '').toLowerCase().includes(term) ||
-      (exam.doctor_name ?? '').toLowerCase().includes(term) ||
-      (exam.location_name ?? '').toLowerCase().includes(term) ||
-      (exam.notes ?? '').toLowerCase().includes(term)
-    );
-  });
+  const filteredExams = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return exams.filter((exam) => {
+      if (categoryFilter !== 'all' && exam.category !== categoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        exam.name.toLowerCase().includes(q) ||
+        (exam.category ?? '').toLowerCase().includes(q) ||
+        (exam.location_name ?? '').toLowerCase().includes(q) ||
+        (exam.doctor_name ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [exams, search, categoryFilter]);
 
   return (
-    <div className="space-y-4 pb-6">
-      <header className="flex items-center justify-between">
+    <div className="space-y-5 px-5 pt-4 pb-24">
+      <header className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Exames</h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Pedidos, resultados e laudos em PDF ou imagem
+          <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
+            Registros e anexos
           </p>
+          <h1 className="font-display text-2xl text-on-surface">
+            Exames
+          </h1>
         </div>
+
         <Link
           to="/exames/novo"
-          className="flex items-center gap-1.5 rounded-2xl bg-petrol-700 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-petrol-800 active:scale-95"
+          className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container"
         >
-          <Plus className="h-4 w-4" /> Novo exame
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span>Adicionar exame</span>
         </Link>
       </header>
 
-      {/* Busca */}
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-        <input
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Buscar por exame, categoria, médico ou local..."
-          className="w-full rounded-2xl border border-slate-200 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-        />
-      </div>
-
-      {/* Filtro por Status */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
-        {[
-          { key: 'todos', label: 'Todos' },
-          { key: 'solicitado', label: 'Solicitados' },
-          { key: 'agendado', label: 'Agendados' },
-          { key: 'realizado', label: 'Realizados' },
-          { key: 'resultado_disponivel', label: 'Com resultado' },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            onClick={() => setStatusFilter(tab.key as 'todos' | ExamStatus)}
-            className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
-              statusFilter === tab.key
-                ? 'bg-petrol-700 text-white'
-                : 'bg-white text-slate-600 ring-1 ring-slate-200/70 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Lista de Exames */}
-      {filtered.length === 0 ? (
-        <div className="rounded-card bg-white p-8 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          <FileText className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-700" />
-          <p className="mt-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
-            {searchQuery ? 'Nenhum exame encontrado' : 'Nenhum exame cadastrado ainda'}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Guarde seus pedidos médicos e laudos para consultar mesmo sem internet.
-          </p>
+      {/* Busca e filtro */}
+      <section className="space-y-3 rounded-xl bg-surface-container-low p-4 shadow-soft">
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-on-surface-variant"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar exame, profissional ou local..."
+            aria-label="Buscar exames"
+            className="min-h-[48px] w-full rounded-full border border-outline-variant bg-surface-container-lowest pl-10 pr-4 text-sm text-on-surface placeholder:text-on-surface-variant"
+          />
         </div>
-      ) : (
+
+        <div>
+          <label htmlFor="exam-category-filter" className="sr-only">
+            Filtrar por categoria
+          </label>
+          <select
+            id="exam-category-filter"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="min-h-[44px] w-full rounded-full border border-outline-variant bg-surface-container-lowest px-4 py-2 text-xs font-semibold text-on-surface"
+          >
+            <option value="all">Todas as categorias</option>
+            {EXAM_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+        </div>
+      </section>
+
+      {loading ? (
         <div className="space-y-3">
-          {filtered.map((exam) => {
-            const badge = EXAM_STATUS_META[exam.status];
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-28 animate-pulse rounded-xl bg-surface-container-low"
+            />
+          ))}
+        </div>
+      ) : filteredExams.length === 0 ? (
+        <section className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-tint-slate text-tertiary">
+            <FileText className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <h2 className="font-display text-lg text-on-surface">
+            Nenhum exame encontrado
+          </h2>
+          <p className="mt-1 text-sm text-on-surface-variant">
+            Guarde seus exames e anexos em PDF ou imagem para ter tudo à mão.
+          </p>
+          <Link
+            to="/exames/novo"
+            className="mt-4 inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Adicionar exame</span>
+          </Link>
+        </section>
+      ) : (
+        <ul className="space-y-3">
+          {filteredExams.map((exam) => {
+            const statusMeta = EXAM_STATUS_META[exam.status];
+            const dateStr = exam.performed_at || exam.requested_at || exam.created_at;
+
             return (
-              <article
+              <li
                 key={exam.id}
-                className="rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800"
+                className="rounded-xl bg-surface-container-low p-4 shadow-soft"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badge.badgeClass}`}
-                      >
-                        {badge.label}
+                      <span className="rounded-full bg-tint-slate px-2.5 py-0.5 text-xs font-semibold text-tertiary">
+                        {statusMeta?.label ?? exam.status}
                       </span>
                       {exam.category && (
-                        <span className="text-[11px] font-medium text-slate-400">
+                        <span className="text-xs text-on-surface-variant">
                           {exam.category}
                         </span>
                       )}
                     </div>
-                    <h2 className="mt-1.5 text-base font-bold text-slate-900 dark:text-white">
+
+                    <h2 className="mt-1.5 text-base font-semibold text-on-surface">
                       {exam.name}
                     </h2>
+                    <p className="text-xs text-on-surface-variant font-tabular">
+                      {format(parseISO(dateStr), 'dd/MM/yyyy', { locale: ptBR })}
+                      {exam.location_name ? ` • ${exam.location_name}` : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Link
+                      to={`/exames/${exam.id}/editar`}
+                      aria-label={`Editar exame ${exam.name}`}
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                    >
+                      <Edit3 className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(exam)}
+                      aria-label={`Excluir exame ${exam.name}`}
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-tint-coral hover:text-coral"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
 
-                {/* Datas */}
-                <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-500">
-                  {exam.requested_at && (
-                    <span>Pedido: {formatIsoDateOnly(exam.requested_at)}</span>
-                  )}
-                  {exam.performed_at && (
-                    <span>• Realizado: {formatIsoDateOnly(exam.performed_at)}</span>
-                  )}
-                </div>
-
-                {/* Médico e Local */}
-                <div className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                  {exam.location_name && (
-                    <p className="flex items-center gap-1.5">
-                      <MapPin className="h-3.5 w-3.5 shrink-0 text-petrol-600" />
-                      {exam.location_name}
-                    </p>
-                  )}
-                  {exam.doctor_name && (
-                    <p className="flex items-center gap-1.5">
-                      <Stethoscope className="h-3.5 w-3.5 shrink-0 text-petrol-600" />
-                      {exam.doctor_name}
-                    </p>
-                  )}
-                </div>
-
-                {exam.notes && (
-                  <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                    {exam.notes}
-                  </p>
-                )}
-
-                {/* Arquivos Anexados */}
                 {exam.attachments.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-2">
+                  <div className="mt-3 space-y-1.5 border-t border-outline-variant/40 pt-3">
                     {exam.attachments.map((att) => (
-                      <button
+                      <div
                         key={att.id}
-                        type="button"
-                        onClick={() => handleOpenAttachment(att)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-petrol-50 hover:text-petrol-700 dark:bg-slate-800 dark:text-slate-200"
+                        className="flex items-center justify-between gap-2 rounded-lg bg-surface-container px-3 py-2 text-xs"
                       >
-                        {att.mime_type.startsWith('image/') ? (
-                          <Image className="h-3.5 w-3.5 text-petrol-600" />
-                        ) : (
-                          <FileText className="h-3.5 w-3.5 text-rose-500" />
-                        )}
-                        <span className="max-w-[160px] truncate">{att.file_name}</span>
-                        <span className="text-[10px] text-slate-400">
-                          {formatFileSize(att.file_size)}
-                        </span>
-                      </button>
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <Paperclip className="h-3.5 w-3.5 shrink-0 text-tertiary" aria-hidden="true" />
+                          <span className="truncate font-medium text-on-surface">
+                            {att.file_name}
+                          </span>
+                          <span className="shrink-0 text-[11px] text-on-surface-variant font-tabular">
+                            {formatFileSize(att.file_size)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenPreview(att)}
+                          className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-surface-container-lowest px-3 py-1 text-xs font-semibold text-tertiary"
+                        >
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Abrir</span>
+                        </button>
+                      </div>
                     ))}
                   </div>
                 )}
-
-                <div className="mt-3 flex justify-end gap-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                  <Link
-                    to={`/exames/editar/${exam.id}`}
-                    aria-label="Editar exame"
-                    className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                  >
-                    <Edit3 className="h-4 w-4" />
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => setDeleteTarget(exam)}
-                    aria-label="Excluir exame"
-                    className="text-slate-400 hover:text-rose-500"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </article>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
 
-      {/* Modal de Visualização de Anexo (Imagem ou PDF) */}
+      {/* Modal de visualização de anexo */}
       {previewAttachment && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-slate-950/85 p-3 backdrop-blur-xs">
-          <div className="flex items-center justify-between rounded-2xl bg-slate-900 px-4 py-3 text-white">
-            <p className="truncate text-xs font-semibold">
-              {previewAttachment.attachment.file_name}
-            </p>
-            <div className="flex items-center gap-2">
-              <a
-                href={previewAttachment.objectUrl}
-                download={previewAttachment.attachment.file_name}
-                className="flex items-center gap-1 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-medium hover:bg-white/25"
-              >
-                <Download className="h-3.5 w-3.5" /> Baixar
-              </a>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewAttachment.file_name}
+          className="fixed inset-0 z-50 flex flex-col bg-on-surface/70 p-4"
+        >
+          <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col overflow-hidden rounded-xl bg-surface-container-lowest shadow-soft-elevated">
+            <div className="flex items-center justify-between gap-2 border-b border-outline-variant/40 px-4 py-3">
+              <p className="truncate text-sm font-semibold text-on-surface">
+                {previewAttachment.file_name}
+              </p>
               <button
                 type="button"
                 onClick={handleClosePreview}
-                aria-label="Fechar visualização"
-                className="rounded-xl bg-white/15 p-1.5 hover:bg-white/25"
+                aria-label="Fechar visualização de anexo"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-surface-container text-on-surface"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
-          </div>
 
-          <div className="mt-3 flex flex-1 items-center justify-center overflow-auto rounded-2xl bg-slate-900/60 p-2">
-            {previewAttachment.attachment.mime_type.startsWith('image/') ? (
-              <img
-                src={previewAttachment.objectUrl}
-                alt={previewAttachment.attachment.file_name}
-                className="max-h-full max-w-full rounded-xl object-contain"
-              />
-            ) : (
-              <iframe
-                src={previewAttachment.objectUrl}
-                title={previewAttachment.attachment.file_name}
-                className="h-full w-full rounded-xl bg-white"
-              />
-            )}
+            <div className="flex flex-1 items-center justify-center overflow-auto bg-surface-container-low p-4">
+              {!previewUrl ? (
+                <p className="text-sm text-on-surface-variant">
+                  Carregando arquivo...
+                </p>
+              ) : previewAttachment.mime_type.includes('pdf') ? (
+                <iframe
+                  src={previewUrl}
+                  title={previewAttachment.file_name}
+                  className="h-full min-h-[60vh] w-full rounded-lg bg-surface-container-lowest"
+                />
+              ) : (
+                <img
+                  src={previewUrl}
+                  alt={previewAttachment.file_name}
+                  className="max-h-full max-w-full rounded-lg object-contain"
+                />
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Modal de Exclusão */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-xl dark:bg-slate-900">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Excluir exame?
-            </h3>
-            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              Tem certeza que deseja remover <strong>{deleteTarget.name}</strong> e seus anexos?
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-exam-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+            <h2 id="delete-exam-title" className="font-display text-lg text-on-surface">
+              Remover exame?
+            </h2>
+            <p className="mt-1.5 text-sm text-on-surface-variant">
+              &ldquo;{deleteTarget.name}&rdquo; e seus anexos locais serão removidos.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
                 type="button"
+                disabled={deleting}
                 onClick={() => setDeleteTarget(null)}
-                className="rounded-xl px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                className="min-h-[44px] rounded-full bg-surface-container px-4 py-2 text-sm font-semibold text-on-surface"
               >
-                Cancelar
+                Manter
               </button>
               <button
                 type="button"
-                onClick={handleConfirmDelete}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[44px] rounded-full bg-coral px-4 py-2 text-sm font-semibold text-coral-foreground disabled:opacity-60"
               >
-                Excluir
+                {deleting ? 'Removendo...' : 'Remover'}
               </button>
             </div>
           </div>
@@ -340,4 +362,4 @@ export const ExamsPage: React.FC = () => {
       )}
     </div>
   );
-};
+}

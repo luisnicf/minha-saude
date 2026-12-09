@@ -1,352 +1,409 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useForm } from 'react-hook-form';
-import { z } from 'zod';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { ArrowLeft, UserPlus, MapPinPlus, Check, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { format } from 'date-fns';
+import { ArrowLeft, Plus, Save } from 'lucide-react';
 import { appointmentsRepository } from './repository';
-import type { Doctor, Location, LocationType } from './types';
+import type {
+  AppointmentStatus,
+  AppointmentWithDetails,
+  Doctor,
+  Location,
+  LocationType,
+} from './types';
 
-const appointmentSchema = z.object({
-  title: z.string().min(2, 'Informe o nome do compromisso'),
-  doctor_id: z.string().optional(),
-  location_id: z.string().optional(),
-  date_time: z.string().min(1, 'Informe a data e o horário'),
-  reason: z.string().optional(),
-  preparation: z.string().optional(),
-  notes: z.string().optional(),
-  status: z.enum(['agendada', 'realizada', 'cancelada', 'nao_compareceu']),
-  reminder_minutes: z.string().optional(),
-});
-
-type AppointmentFormValues = z.infer<typeof appointmentSchema>;
-
-function toLocalInputDateTime(iso: string): string {
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}`;
+function toLocalDateTime(iso?: string | null): string {
+  const date = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(date.getTime())) {
+    return format(new Date(), "yyyy-MM-dd'T'HH:mm");
+  }
+  return format(date, "yyyy-MM-dd'T'HH:mm");
 }
 
-export const AppointmentFormPage: React.FC = () => {
-  const navigate = useNavigate();
+export function AppointmentFormPage() {
   const { id } = useParams<{ id: string }>();
-  const [searchParams] = useSearchParams();
-  const parentId = searchParams.get('retornoDe');
+  const navigate = useNavigate();
+  const isEditing = Boolean(id);
 
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
-  const [parentTitle, setParentTitle] = useState<string | null>(null);
+  const [allAppointments, setAllAppointments] = useState<AppointmentWithDetails[]>([]);
 
-  // Sub-formulário rápido de médico
+  const [title, setTitle] = useState('');
+  const [doctorId, setDoctorId] = useState('');
+  const [locationId, setLocationId] = useState('');
+  const [dateTime, setDateTime] = useState(() => toLocalDateTime());
+  const [reason, setReason] = useState('');
+  const [preparation, setPreparation] = useState('');
+  const [notes, setNotes] = useState('');
+  const [status, setStatus] = useState<AppointmentStatus>('agendada');
+  const [parentAppointmentId, setParentAppointmentId] = useState('');
+  const [reminderMinutes, setReminderMinutes] = useState<string>('60');
+
   const [showNewDoctor, setShowNewDoctor] = useState(false);
-  const [docName, setDocName] = useState('');
-  const [docSpecialty, setDocSpecialty] = useState('');
-  const [docPhone, setDocPhone] = useState('');
+  const [newDoctorName, setNewDoctorName] = useState('');
+  const [newDoctorSpecialty, setNewDoctorSpecialty] = useState('');
 
-  // Sub-formulário rápido de local
   const [showNewLocation, setShowNewLocation] = useState(false);
-  const [locName, setLocName] = useState('');
-  const [locType, setLocType] = useState<LocationType>('clinica');
-  const [locAddress, setLocAddress] = useState('');
-  const [locPhone, setLocPhone] = useState('');
+  const [newLocationName, setNewLocationName] = useState('');
+  const [newLocationType, setNewLocationType] = useState<LocationType>('clinica');
+  const [newLocationAddress, setNewLocationAddress] = useState('');
 
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    reset,
-    formState: { errors, isSubmitting },
-  } = useForm<AppointmentFormValues>({
-    resolver: zodResolver(appointmentSchema),
-    defaultValues: {
-      title: '',
-      doctor_id: '',
-      location_id: '',
-      date_time: '',
-      reason: '',
-      preparation: '',
-      notes: '',
-      status: 'agendada',
-      reminder_minutes: '60',
-    },
-  });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    async function loadData() {
-      const [docsList, locsList] = await Promise.all([
+  const loadFormData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [docs, locs, appts] = await Promise.all([
         appointmentsRepository.listDoctors(),
         appointmentsRepository.listLocations(),
+        appointmentsRepository.listAppointments(),
       ]);
-      setDoctors(docsList);
-      setLocations(locsList);
+      setDoctors(docs);
+      setLocations(locs);
+      setAllAppointments(appts.filter((a) => a.id !== id));
 
       if (id) {
-        const existing = await appointmentsRepository.getAppointmentById(id);
-        if (existing) {
-          reset({
-            title: existing.title,
-            doctor_id: existing.doctor_id ?? '',
-            location_id: existing.location_id ?? '',
-            date_time: toLocalInputDateTime(existing.date_time),
-            reason: existing.reason ?? '',
-            preparation: existing.preparation ?? '',
-            notes: existing.notes ?? '',
-            status: existing.status,
-            reminder_minutes:
-              existing.reminder_minutes !== null && existing.reminder_minutes !== undefined
-                ? String(existing.reminder_minutes)
-                : '',
-          });
-          if (existing.parent_title) setParentTitle(existing.parent_title);
+        const current = await appointmentsRepository.getAppointmentById(id);
+        if (!current) {
+          setErrorMessage('Consulta não encontrada.');
+          return;
         }
-      } else if (parentId) {
-        const parent = await appointmentsRepository.getAppointmentById(parentId);
-        if (parent) {
-          setParentTitle(parent.title);
-          reset({
-            title: `Retorno - ${parent.title}`,
-            doctor_id: parent.doctor_id ?? '',
-            location_id: parent.location_id ?? '',
-            date_time: '',
-            reason: 'Retorno de consulta',
-            preparation: '',
-            notes: '',
-            status: 'agendada',
-            reminder_minutes: '60',
-          });
-        }
+        setTitle(current.title);
+        setDoctorId(current.doctor_id ?? '');
+        setLocationId(current.location_id ?? '');
+        setDateTime(toLocalDateTime(current.date_time));
+        setReason(current.reason ?? '');
+        setPreparation(current.preparation ?? '');
+        setNotes(current.notes ?? '');
+        setStatus(current.status);
+        setParentAppointmentId(current.parent_appointment_id ?? '');
+        setReminderMinutes(
+          current.reminder_minutes !== null &&
+            current.reminder_minutes !== undefined
+            ? String(current.reminder_minutes)
+            : ''
+        );
       }
+    } catch (error) {
+      console.error('Erro ao carregar formulário de consulta:', error);
+      setErrorMessage('Não foi possível carregar os dados da consulta.');
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    void loadFormData();
+  }, [loadFormData]);
+
+  async function handleAddDoctor() {
+    if (!newDoctorName.trim()) return;
+    try {
+      const created = await appointmentsRepository.createDoctor({
+        name: newDoctorName.trim(),
+        specialty: newDoctorSpecialty.trim() || undefined,
+      });
+      setDoctors((prev) => [...prev, created]);
+      setDoctorId(created.id);
+      setNewDoctorName('');
+      setNewDoctorSpecialty('');
+      setShowNewDoctor(false);
+    } catch (error) {
+      console.error('Erro ao cadastrar profissional:', error);
+    }
+  }
+
+  async function handleAddLocation() {
+    if (!newLocationName.trim()) return;
+    try {
+      const created = await appointmentsRepository.createLocation({
+        name: newLocationName.trim(),
+        type: newLocationType,
+        address: newLocationAddress.trim() || undefined,
+      });
+      setLocations((prev) => [...prev, created]);
+      setLocationId(created.id);
+      setNewLocationName('');
+      setNewLocationAddress('');
+      setShowNewLocation(false);
+    } catch (error) {
+      console.error('Erro ao cadastrar local:', error);
+    }
+  }
+
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    if (!title.trim()) {
+      setErrorMessage('Informe o título ou especialidade da consulta.');
+      return;
     }
 
-    loadData();
-  }, [id, parentId, reset]);
-
-  const handleSaveDoctor = async () => {
-    if (!docName.trim()) return;
-    const created = await appointmentsRepository.createDoctor({
-      name: docName,
-      specialty: docSpecialty,
-      phone: docPhone,
-    });
-    setDoctors((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
-    setValue('doctor_id', created.id);
-    setDocName('');
-    setDocSpecialty('');
-    setDocPhone('');
-    setShowNewDoctor(false);
-  };
-
-  const handleSaveLocation = async () => {
-    if (!locName.trim()) return;
-    const created = await appointmentsRepository.createLocation({
-      name: locName,
-      type: locType,
-      address: locAddress,
-      phone: locPhone,
-    });
-    setLocations((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
-    setValue('location_id', created.id);
-    setLocName('');
-    setLocAddress('');
-    setLocPhone('');
-    setShowNewLocation(false);
-  };
-
-  const onSubmit = async (values: AppointmentFormValues) => {
-    const isoDate = new Date(values.date_time).toISOString();
-    const reminder = values.reminder_minutes ? Number(values.reminder_minutes) : null;
-
-    if (id) {
-      await appointmentsRepository.updateAppointment(id, {
-        title: values.title,
-        doctor_id: values.doctor_id || null,
-        location_id: values.location_id || null,
-        date_time: isoDate,
-        reason: values.reason,
-        preparation: values.preparation,
-        notes: values.notes,
-        status: values.status,
-        reminder_minutes: reminder,
-      });
-    } else {
-      await appointmentsRepository.createAppointment({
-        title: values.title,
-        doctor_id: values.doctor_id || null,
-        location_id: values.location_id || null,
-        date_time: isoDate,
-        reason: values.reason,
-        preparation: values.preparation,
-        notes: values.notes,
-        status: values.status,
-        parent_appointment_id: parentId || null,
-        reminder_minutes: reminder,
-      });
+    const parsedDate = new Date(dateTime);
+    if (!dateTime || Number.isNaN(parsedDate.getTime())) {
+      setErrorMessage('Informe uma data e hora válidas.');
+      return;
     }
 
-    navigate('/agenda');
-  };
+    const parsedReminder =
+      reminderMinutes === '' ? null : Number(reminderMinutes);
+
+    setSaving(true);
+    try {
+      const payload = {
+        title: title.trim(),
+        doctor_id: doctorId || null,
+        location_id: locationId || null,
+        date_time: parsedDate.toISOString(),
+        reason: reason.trim() || undefined,
+        preparation: preparation.trim() || undefined,
+        notes: notes.trim() || undefined,
+        status,
+        parent_appointment_id: parentAppointmentId || null,
+        reminder_minutes: parsedReminder,
+      };
+
+      if (isEditing && id) {
+        await appointmentsRepository.updateAppointment(id, payload);
+      } else {
+        await appointmentsRepository.createAppointment(payload);
+      }
+
+      navigate('/agenda', { replace: true });
+    } catch (error) {
+      console.error('Erro ao salvar consulta:', error);
+      setErrorMessage('Não foi possível salvar a consulta.');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
-    <div className="space-y-4 pb-6">
+    <div className="space-y-5 px-5 pt-4 pb-24">
       <header className="flex items-center gap-3">
         <button
           type="button"
           onClick={() => navigate(-1)}
           aria-label="Voltar"
-          className="rounded-full bg-white p-2 text-slate-600 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-800"
+          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-surface-container-low text-on-surface shadow-soft transition-colors hover:bg-surface-container"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="h-5 w-5" aria-hidden="true" />
         </button>
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-white">
-            {id ? 'Editar consulta' : parentId ? 'Agendar retorno' : 'Nova consulta'}
+          <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
+            Agenda e consultas
+          </p>
+          <h1 className="font-display text-2xl text-on-surface">
+            {isEditing ? 'Editar consulta' : 'Nova consulta'}
           </h1>
-          {parentTitle && (
-            <p className="flex items-center gap-1 text-xs text-petrol-700 dark:text-petrol-100">
-              <RotateCcw className="h-3 w-3" /> Vinculado a: {parentTitle}
-            </p>
-          )}
         </div>
       </header>
 
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <div className="space-y-4 rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          {/* Nome do compromisso */}
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-              Nome do compromisso *
-            </label>
-            <input
-              {...register('title')}
-              placeholder="Ex: Consulta Cardiologia, Exame de Sangue"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            />
-            {errors.title && (
-              <p className="mt-1 text-xs text-rose-500">{errors.title.message}</p>
-            )}
-          </div>
+      {errorMessage && (
+        <div
+          role="alert"
+          className="rounded-xl bg-tint-coral p-4 text-xs font-semibold text-coral shadow-soft"
+        >
+          {errorMessage}
+        </div>
+      )}
 
-          {/* Data e Hora */}
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-              Data e horário *
-            </label>
-            <input
-              type="datetime-local"
-              {...register('date_time')}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            />
-            {errors.date_time && (
-              <p className="mt-1 text-xs text-rose-500">{errors.date_time.message}</p>
-            )}
-          </div>
-
-          {/* Médico */}
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs font-semibold uppercase text-slate-500">
-                Médico / Profissional
-              </label>
-              <button
-                type="button"
-                onClick={() => setShowNewDoctor((v) => !v)}
-                className="flex items-center gap-1 text-xs font-medium text-petrol-700 dark:text-petrol-100"
+      {loading ? (
+        <div className="h-56 animate-pulse rounded-xl bg-surface-container-low" />
+      ) : (
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+          <section className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft">
+            <div>
+              <label
+                htmlFor="appt-title"
+                className="block text-xs font-semibold text-on-surface"
               >
-                <UserPlus className="h-3.5 w-3.5" /> Novo médico
-              </button>
+                Título ou motivo principal
+              </label>
+              <input
+                id="appt-title"
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Ex.: Cardiologia, retorno de exames, odontologia"
+                required
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface placeholder:text-on-surface-variant"
+              />
             </div>
-            <select
-              {...register('doctor_id')}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            >
-              <option value="">Selecione (opcional)</option>
-              {doctors.map((doc) => (
-                <option key={doc.id} value={doc.id}>
-                  {doc.name} {doc.specialty ? `(${doc.specialty})` : ''}
-                </option>
-              ))}
-            </select>
 
-            {showNewDoctor && (
-              <div className="mt-2.5 space-y-2 rounded-2xl border border-petrol-700/30 bg-petrol-50/40 p-3 dark:bg-petrol-900/20">
-                <p className="text-xs font-semibold text-petrol-800 dark:text-petrol-100">
-                  Cadastrar novo profissional
-                </p>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="appt-datetime"
+                  className="block text-xs font-semibold text-on-surface"
+                >
+                  Data e hora
+                </label>
                 <input
-                  value={docName}
-                  onChange={(e) => setDocName(e.target.value)}
-                  placeholder="Nome do médico *"
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-950"
+                  id="appt-datetime"
+                  type="datetime-local"
+                  value={dateTime}
+                  onChange={(e) => setDateTime(e.target.value)}
+                  required
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
                 />
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    value={docSpecialty}
-                    onChange={(e) => setDocSpecialty(e.target.value)}
-                    placeholder="Especialidade"
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-950"
-                  />
-                  <input
-                    value={docPhone}
-                    onChange={(e) => setDocPhone(e.target.value)}
-                    placeholder="Telefone"
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-950"
-                  />
-                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="appt-status"
+                  className="block text-xs font-semibold text-on-surface"
+                >
+                  Situação
+                </label>
+                <select
+                  id="appt-status"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as AppointmentStatus)}
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
+                >
+                  <option value="agendada">Agendada</option>
+                  <option value="realizada">Realizada</option>
+                  <option value="cancelada">Cancelada</option>
+                  <option value="nao_compareceu">Não compareceu</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="appt-reminder"
+                className="block text-xs font-semibold text-on-surface"
+              >
+                Lembrete local antes da consulta
+              </label>
+              <select
+                id="appt-reminder"
+                value={reminderMinutes}
+                onChange={(e) => setReminderMinutes(e.target.value)}
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
+              >
+                <option value="">Sem lembrete</option>
+                <option value="15">15 minutos antes</option>
+                <option value="30">30 minutos antes</option>
+                <option value="60">1 hora antes</option>
+                <option value="120">2 horas antes</option>
+                <option value="1440">1 dia antes</option>
+              </select>
+            </div>
+          </section>
+
+          <section className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="appt-doctor"
+                  className="text-xs font-semibold text-on-surface"
+                >
+                  Profissional (opcional)
+                </label>
                 <button
                   type="button"
-                  onClick={handleSaveDoctor}
-                  className="flex items-center gap-1.5 rounded-xl bg-petrol-700 px-3 py-1.5 text-xs font-medium text-white"
+                  onClick={() => setShowNewDoctor((v) => !v)}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-2.5 text-xs font-semibold text-tertiary hover:bg-surface-container"
                 >
-                  <Check className="h-3.5 w-3.5" /> Salvar médico
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Novo</span>
                 </button>
               </div>
-            )}
-          </div>
 
-          {/* Estabelecimento */}
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs font-semibold uppercase text-slate-500">
-                Clínica, hospital ou laboratório
-              </label>
-              <button
-                type="button"
-                onClick={() => setShowNewLocation((v) => !v)}
-                className="flex items-center gap-1 text-xs font-medium text-petrol-700 dark:text-petrol-100"
+              <select
+                id="appt-doctor"
+                value={doctorId}
+                onChange={(e) => setDoctorId(e.target.value)}
+                className="mt-1 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
               >
-                <MapPinPlus className="h-3.5 w-3.5" /> Novo local
-              </button>
-            </div>
-            <select
-              {...register('location_id')}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            >
-              <option value="">Selecione (opcional)</option>
-              {locations.map((loc) => (
-                <option key={loc.id} value={loc.id}>
-                  {loc.name}
-                </option>
-              ))}
-            </select>
+                <option value="">Não informado</option>
+                {doctors.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                    {d.specialty ? ` • ${d.specialty}` : ''}
+                  </option>
+                ))}
+              </select>
 
-            {showNewLocation && (
-              <div className="mt-2.5 space-y-2 rounded-2xl border border-petrol-700/30 bg-petrol-50/40 p-3 dark:bg-petrol-900/20">
-                <p className="text-xs font-semibold text-petrol-800 dark:text-petrol-100">
-                  Cadastrar novo estabelecimento
-                </p>
-                <input
-                  value={locName}
-                  onChange={(e) => setLocName(e.target.value)}
-                  placeholder="Nome do local *"
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-950"
-                />
-                <div className="grid grid-cols-2 gap-2">
+              {showNewDoctor && (
+                <div className="mt-2.5 space-y-2 rounded-xl bg-surface-container p-3">
+                  <input
+                    type="text"
+                    value={newDoctorName}
+                    onChange={(e) => setNewDoctorName(e.target.value)}
+                    placeholder="Nome do profissional"
+                    className="min-h-[44px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3 text-xs text-on-surface"
+                  />
+                  <input
+                    type="text"
+                    value={newDoctorSpecialty}
+                    onChange={(e) => setNewDoctorSpecialty(e.target.value)}
+                    placeholder="Especialidade (opcional)"
+                    className="min-h-[44px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3 text-xs text-on-surface"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddDoctor()}
+                    className="min-h-[44px] rounded-full bg-tertiary px-4 py-2 text-xs font-semibold text-tertiary-foreground"
+                  >
+                    Adicionar profissional
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="appt-location"
+                  className="text-xs font-semibold text-on-surface"
+                >
+                  Local ou unidade (opcional)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowNewLocation((v) => !v)}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-full px-2.5 text-xs font-semibold text-tertiary hover:bg-surface-container"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Novo</span>
+                </button>
+              </div>
+
+              <select
+                id="appt-location"
+                value={locationId}
+                onChange={(e) => setLocationId(e.target.value)}
+                className="mt-1 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
+              >
+                <option value="">Não informado</option>
+                {locations.map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+
+              {showNewLocation && (
+                <div className="mt-2.5 space-y-2 rounded-xl bg-surface-container p-3">
+                  <input
+                    type="text"
+                    value={newLocationName}
+                    onChange={(e) => setNewLocationName(e.target.value)}
+                    placeholder="Nome da clínica, hospital ou laboratório"
+                    className="min-h-[44px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3 text-xs text-on-surface"
+                  />
                   <select
-                    value={locType}
-                    onChange={(e) => setLocType(e.target.value as LocationType)}
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-950"
+                    value={newLocationType}
+                    onChange={(e) =>
+                      setNewLocationType(e.target.value as LocationType)
+                    }
+                    className="min-h-[44px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3 text-xs text-on-surface"
                   >
                     <option value="clinica">Clínica</option>
                     <option value="hospital">Hospital</option>
@@ -354,109 +411,110 @@ export const AppointmentFormPage: React.FC = () => {
                     <option value="consultorio">Consultório</option>
                   </select>
                   <input
-                    value={locPhone}
-                    onChange={(e) => setLocPhone(e.target.value)}
-                    placeholder="Telefone"
-                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-950"
+                    type="text"
+                    value={newLocationAddress}
+                    onChange={(e) => setNewLocationAddress(e.target.value)}
+                    placeholder="Endereço (opcional)"
+                    className="min-h-[44px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3 text-xs text-on-surface"
                   />
+                  <button
+                    type="button"
+                    onClick={() => void handleAddLocation()}
+                    className="min-h-[44px] rounded-full bg-tertiary px-4 py-2 text-xs font-semibold text-tertiary-foreground"
+                  >
+                    Adicionar local
+                  </button>
                 </div>
-                <input
-                  value={locAddress}
-                  onChange={(e) => setLocAddress(e.target.value)}
-                  placeholder="Endereço completo"
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-800 dark:bg-slate-950"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveLocation}
-                  className="flex items-center gap-1.5 rounded-xl bg-petrol-700 px-3 py-1.5 text-xs font-medium text-white"
+              )}
+            </div>
+
+            {allAppointments.length > 0 && (
+              <div>
+                <label
+                  htmlFor="appt-parent"
+                  className="block text-xs font-semibold text-on-surface"
                 >
-                  <Check className="h-3.5 w-3.5" /> Salvar local
-                </button>
+                  Vincular como retorno de consulta anterior (opcional)
+                </label>
+                <select
+                  id="appt-parent"
+                  value={parentAppointmentId}
+                  onChange={(e) => setParentAppointmentId(e.target.value)}
+                  className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
+                >
+                  <option value="">Nenhum vínculo</option>
+                  {allAppointments.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.title}
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
-          </div>
-        </div>
+          </section>
 
-        {/* Detalhes adicionais */}
-        <div className="space-y-4 rounded-card bg-white p-4 shadow-xs ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-800">
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-              Motivo da consulta
-            </label>
-            <input
-              {...register('reason')}
-              placeholder="Ex: Avaliação de rotina, mostrar exames"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-              Preparação necessária
-            </label>
-            <input
-              {...register('preparation')}
-              placeholder="Ex: Jejum de 8h, levar exames anteriores"
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
+          <section className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft">
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                Lembrete
-              </label>
-              <select
-                {...register('reminder_minutes')}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+              <label
+                htmlFor="appt-reason"
+                className="block text-xs font-semibold text-on-surface"
               >
-                <option value="">Sem lembrete</option>
-                <option value="15">15 min antes</option>
-                <option value="30">30 min antes</option>
-                <option value="60">1 hora antes</option>
-                <option value="120">2 horas antes</option>
-                <option value="1440">1 dia antes</option>
-              </select>
+                Motivo / queixas para levar (opcional)
+              </label>
+              <input
+                id="appt-reason"
+                type="text"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Ex.: revisar exames recentes, ajustar dose..."
+                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface placeholder:text-on-surface-variant"
+              />
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-                Status
-              </label>
-              <select
-                {...register('status')}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+              <label
+                htmlFor="appt-prep"
+                className="block text-xs font-semibold text-on-surface"
               >
-                <option value="agendada">Agendada</option>
-                <option value="realizada">Realizada</option>
-                <option value="cancelada">Cancelada</option>
-                <option value="nao_compareceu">Não compareceu</option>
-              </select>
+                Preparo ou documentos necessários (opcional)
+              </label>
+              <textarea
+                id="appt-prep"
+                rows={2}
+                value={preparation}
+                onChange={(e) => setPreparation(e.target.value)}
+                placeholder="Ex.: levar receitas anteriores, documento..."
+                className="mt-1.5 w-full rounded-xl border border-outline-variant bg-surface-container-lowest p-3.5 text-sm text-on-surface placeholder:text-on-surface-variant"
+              />
             </div>
-          </div>
 
-          <div>
-            <label className="mb-1 block text-xs font-semibold uppercase text-slate-500">
-              Observações
-            </label>
-            <textarea
-              rows={3}
-              {...register('notes')}
-              placeholder="Anotações livres sobre este compromisso..."
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800 outline-none focus:border-petrol-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
-            />
-          </div>
-        </div>
+            <div>
+              <label
+                htmlFor="appt-notes"
+                className="block text-xs font-semibold text-on-surface"
+              >
+                Observações adicionais (opcional)
+              </label>
+              <textarea
+                id="appt-notes"
+                rows={3}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-outline-variant bg-surface-container-lowest p-3.5 text-sm text-on-surface"
+              />
+            </div>
+          </section>
 
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="w-full rounded-2xl bg-petrol-700 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-petrol-800 active:scale-[0.99] disabled:opacity-50"
-        >
-          {isSubmitting ? 'Salvando...' : id ? 'Atualizar consulta' : 'Salvar consulta'}
-        </button>
-      </form>
+          <button
+            type="submit"
+            disabled={saving}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container disabled:opacity-60"
+          >
+            <Save className="h-4 w-4" aria-hidden="true" />
+            <span>{saving ? 'Salvando...' : 'Salvar consulta'}</span>
+          </button>
+        </form>
+      )}
     </div>
   );
-};
+}

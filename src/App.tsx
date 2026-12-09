@@ -1,7 +1,12 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
-import { ThemeProvider } from './shared/theme/ThemeProvider';
+import { useEffect, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { db } from './core/database/connection';
 import { AppShell } from './shared/components/AppShell';
+import { ThemeProvider } from './shared/theme/ThemeProvider';
 import { DashboardPage } from './modules/dashboard/DashboardPage';
+import { MinhaSaudePage } from './modules/health/MinhaSaudePage';
+import { EvolucaoPage } from './modules/evolution/EvolucaoPage';
+import { PerfilPage } from './modules/profile/PerfilPage';
 import { AppointmentsPage } from './modules/appointments/AppointmentsPage';
 import { AppointmentFormPage } from './modules/appointments/AppointmentFormPage';
 import { MoodPage } from './modules/mood/MoodPage';
@@ -20,43 +25,115 @@ import { TimelinePage } from './modules/timeline/TimelinePage';
 import { SettingsPage } from './modules/settings/SettingsPage';
 import { ConsultationSummaryPage } from './modules/settings/ConsultationSummaryPage';
 
-export default function App() {
+export function App() {
+  const [dbReady, setDbReady] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    async function init() {
+      try {
+        await db.initialize();
+        if (active) {
+          setDbReady(true);
+        }
+      } catch (err) {
+        console.error('Erro ao inicializar banco de dados:', err);
+        if (active) {
+          setDbError(
+            err instanceof Error
+              ? err.message
+              : 'Falha ao iniciar o armazenamento local.'
+          );
+        }
+      }
+    }
+
+    void init();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (dbError) {
+    return (
+      <ThemeProvider>
+        <div className="flex min-h-screen items-center justify-center bg-background p-6 text-on-background">
+          <div className="w-full max-w-md rounded-xl bg-surface-container-low p-6 shadow-soft">
+            <h1 className="font-display text-xl text-on-surface">
+              Não foi possível iniciar o armazenamento
+            </h1>
+            <p className="mt-2 text-sm text-on-surface-variant">{dbError}</p>
+          </div>
+        </div>
+      </ThemeProvider>
+    );
+  }
+
+  if (!dbReady) {
+    return (
+      <ThemeProvider>
+        <div className="flex min-h-screen items-center justify-center bg-background p-6 text-on-background">
+          <div className="rounded-xl bg-surface-container-low px-5 py-4 text-sm font-medium text-on-surface-variant shadow-soft">
+            Preparando seus dados locais...
+          </div>
+        </div>
+      </ThemeProvider>
+    );
+  }
+
   return (
     <ThemeProvider>
       <BrowserRouter>
         <Routes>
-          <Route element={<AppShell />}>
-            <Route path="/" element={<DashboardPage />} />
-            <Route path="/agenda" element={<AppointmentsPage />} />
-            <Route path="/agenda/nova" element={<AppointmentFormPage />} />
-            <Route path="/agenda/editar/:id" element={<AppointmentFormPage />} />
-            <Route path="/humor" element={<MoodPage />} />
-            <Route path="/humor/novo" element={<MoodFormPage />} />
-            <Route path="/humor/editar/:id" element={<MoodFormPage />} />
-            <Route path="/historico" element={<TimelinePage />} />
-            <Route path="/sono" element={<SleepPage />} />
-            <Route path="/sono/novo" element={<SleepFormPage />} />
-            <Route path="/sono/editar/:id" element={<SleepFormPage />} />
-            <Route path="/diario" element={<JournalPage />} />
-            <Route path="/diario/novo" element={<JournalFormPage />} />
-            <Route path="/diario/editar/:id" element={<JournalFormPage />} />
-            <Route path="/medicamentos" element={<MedicationsPage />} />
-            <Route path="/medicamentos/novo" element={<MedicationFormPage />} />
-            <Route path="/medicamentos/editar/:id" element={<MedicationFormPage />} />
-            <Route path="/saude-fisica" element={<PhysicalPage />} />
-            <Route path="/saude-fisica/novo" element={<PhysicalFormPage />} />
-            <Route path="/saude-fisica/editar/:tipo/:id" element={<PhysicalFormPage />} />
-            <Route path="/exames" element={<ExamsPage />} />
-            <Route path="/exames/novo" element={<ExamFormPage />} />
-            <Route path="/exames/editar/:id" element={<ExamFormPage />} />
-            <Route path="/configuracoes" element={<SettingsPage />} />
+          <Route path="/" element={<AppShell />}>
+            <Route index element={<DashboardPage />} />
+            <Route path="minha-saude" element={<MinhaSaudePage />} />
+            <Route path="evolucao" element={<EvolucaoPage />} />
+            <Route path="perfil" element={<PerfilPage />} />
+
+            <Route path="agenda" element={<AppointmentsPage />} />
+            <Route path="agenda/novo" element={<AppointmentFormPage />} />
+            <Route path="agenda/:id/editar" element={<AppointmentFormPage />} />
+
+            <Route path="humor" element={<MoodPage />} />
+            <Route path="humor/novo" element={<MoodFormPage />} />
+            <Route path="humor/:id/editar" element={<MoodFormPage />} />
+
+            <Route path="sono" element={<SleepPage />} />
+            <Route path="sono/novo" element={<SleepFormPage />} />
+            <Route path="sono/:id/editar" element={<SleepFormPage />} />
+
+            <Route path="diario" element={<JournalPage />} />
+            <Route path="diario/novo" element={<JournalFormPage />} />
+            <Route path="diario/:id/editar" element={<JournalFormPage />} />
+
+            <Route path="medicamentos" element={<MedicationsPage />} />
+            <Route path="medicamentos/novo" element={<MedicationFormPage />} />
+            <Route path="medicamentos/:id/editar" element={<MedicationFormPage />} />
+
+            <Route path="saude-fisica" element={<PhysicalPage />} />
+            <Route path="saude-fisica/novo" element={<PhysicalFormPage />} />
+            <Route path="saude-fisica/:id/editar" element={<PhysicalFormPage />} />
+
+            <Route path="exames" element={<ExamsPage />} />
+            <Route path="exames/novo" element={<ExamFormPage />} />
+            <Route path="exames/:id/editar" element={<ExamFormPage />} />
+
+            <Route path="historico" element={<TimelinePage />} />
+            <Route path="configuracoes" element={<SettingsPage />} />
             <Route
-              path="/configuracoes/resumo-consulta"
+              path="configuracoes/resumo-consulta"
               element={<ConsultationSummaryPage />}
             />
+
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
       </BrowserRouter>
     </ThemeProvider>
   );
 }
+
+export default App;
