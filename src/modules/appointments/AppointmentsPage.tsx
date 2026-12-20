@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { format, isAfter, isBefore, parseISO } from 'date-fns';
+import { format, isAfter, isBefore, isValid, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
   Calendar as CalendarIcon,
@@ -12,6 +12,9 @@ import {
   Stethoscope,
   Trash2,
 } from 'lucide-react';
+import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
+import { useProfile } from '../profile/ProfileProvider';
 import { appointmentsRepository } from './repository';
 import type { AppointmentStatus, AppointmentWithDetails } from './types';
 
@@ -44,6 +47,8 @@ const STATUS_BADGE: Record<
 };
 
 export function AppointmentsPage() {
+  const { activeProfileId } = useProfile();
+  const { nowMs, refreshNow } = useCurrentTimestamp();
   const [items, setItems] = useState<AppointmentWithDetails[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<FilterTab>('upcoming');
@@ -55,14 +60,15 @@ export function AppointmentsPage() {
   const loadAppointments = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await appointmentsRepository.listAppointments();
+      const list = await appointmentsRepository.listAppointments(activeProfileId);
       setItems(list);
+      refreshNow();
     } catch (error) {
       console.error('Erro ao carregar consultas:', error);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeProfileId, refreshNow]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadAppointments());
@@ -82,10 +88,11 @@ export function AppointmentsPage() {
     }
   }
 
-  const [nowDate] = useState(() => new Date());
+  const nowDate = new Date(nowMs);
   const filtered = items
     .filter((item) => {
       const dt = parseISO(item.date_time);
+      if (!isValid(dt)) return filter === 'all';
       if (filter === 'upcoming') {
         return isAfter(dt, nowDate) || format(dt, 'yyyy-MM-dd') === format(nowDate, 'yyyy-MM-dd');
       }
@@ -96,15 +103,23 @@ export function AppointmentsPage() {
     })
     .filter((item) =>
       statusFilter === 'all' ? true : item.status === statusFilter
-    );
+    )
+    .sort((a, b) => {
+      const timeA = new Date(a.date_time).getTime();
+      const timeB = new Date(b.date_time).getTime();
+      return filter === 'upcoming' ? timeA - timeB : timeB - timeA;
+    });
 
   return (
     <div className="space-y-5 px-5 pt-4 pb-24">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
-            Agenda e consultas
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
+              Agenda e consultas
+            </p>
+            <ActiveProfileBadge />
+          </div>
           <h1 className="font-display text-2xl text-on-surface">
             Consultas
           </h1>

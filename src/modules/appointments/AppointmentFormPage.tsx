@@ -49,6 +49,7 @@ export function AppointmentFormPage() {
   const [newLocationAddress, setNewLocationAddress] = useState('');
 
   const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -67,6 +68,7 @@ export function AppointmentFormPage() {
       if (id) {
         const current = await appointmentsRepository.getAppointmentById(id);
         if (!current) {
+          setNotFound(true);
           setErrorMessage('Consulta não encontrada.');
           return;
         }
@@ -213,6 +215,22 @@ export function AppointmentFormPage() {
 
       {loading ? (
         <div className="h-56 animate-pulse rounded-xl bg-surface-container-low" />
+      ) : notFound ? (
+        <div className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
+          <p className="text-sm font-semibold text-on-surface">
+            Registro indisponível para edição
+          </p>
+          <p className="mt-1 text-xs text-on-surface-variant">
+            Esta consulta pode ter sido excluída ou não existe neste perfil.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/agenda', { replace: true })}
+            className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-full bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground"
+          >
+            Voltar para consultas
+          </button>
+        </div>
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
           <section className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft">

@@ -4,10 +4,10 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { DEFAULT_PROFILE_ID } from '../../core/database/migrations';
 import { profilesRepository } from './repository';
 import type {
   Profile,
@@ -44,29 +44,37 @@ const ProfileContext = createContext<ProfileContextValue | null>(null);
 
 export function ProfileProvider({ children }: { children: ReactNode }) {
   const [profiles, setProfiles] = useState<Profile[]>([]);
-  const [activeProfileId, setActiveProfileIdState] =
-    useState<string>(DEFAULT_PROFILE_ID);
+  const [activeProfileId, setActiveProfileIdState] = useState<string>('');
   const [modules, setModules] = useState<ProfileModulePreference[]>([]);
+  const [initializing, setInitializing] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(true);
+  const switchSeqRef = useRef<number>(0);
 
-  const loadModules = useCallback(async (profileId: string) => {
+  const loadModules = useCallback(async (profileId: string, seq: number) => {
     const prefs = await profilesRepository.listModulesForProfile(profileId);
-    setModules(prefs);
+    if (switchSeqRef.current === seq) {
+      setModules(prefs);
+    }
   }, []);
 
   const fetchProfiles = useCallback(async () => {
+    const seq = ++switchSeqRef.current;
     try {
       const [list, currentId] = await Promise.all([
         profilesRepository.listProfiles(),
         profilesRepository.getActiveProfileId(),
       ]);
+      if (switchSeqRef.current !== seq) return;
       setProfiles(list);
       setActiveProfileIdState(currentId);
-      await loadModules(currentId);
+      await loadModules(currentId, seq);
     } catch (error) {
       console.error('Erro ao carregar perfis:', error);
     } finally {
-      setLoading(false);
+      if (switchSeqRef.current === seq) {
+        setLoading(false);
+        setInitializing(false);
+      }
     }
   }, [loadModules]);
 
@@ -81,9 +89,18 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   const switchProfile = useCallback(
     async (profileId: string) => {
-      await profilesRepository.setActiveProfileId(profileId);
-      setActiveProfileIdState(profileId);
-      await loadModules(profileId);
+      const seq = ++switchSeqRef.current;
+      setLoading(true);
+      try {
+        await profilesRepository.setActiveProfileId(profileId);
+        if (switchSeqRef.current !== seq) return;
+        setActiveProfileIdState(profileId);
+        await loadModules(profileId, seq);
+      } finally {
+        if (switchSeqRef.current === seq) {
+          setLoading(false);
+        }
+      }
     },
     [loadModules]
   );
@@ -128,12 +145,13 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   const setModuleEnabled = useCallback(
     async (moduleKey: string, enabled: boolean) => {
+      const seq = switchSeqRef.current;
       await profilesRepository.setModuleEnabled(
         activeProfileId,
         moduleKey,
         enabled
       );
-      await loadModules(activeProfileId);
+      await loadModules(activeProfileId, seq);
     },
     [activeProfileId, loadModules]
   );
@@ -171,6 +189,16 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       refreshProfiles,
     ]
   );
+
+  if (initializing || !activeProfileId) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6 text-on-background">
+        <div className="rounded-xl bg-surface-container-low px-5 py-4 text-sm font-medium text-on-surface-variant shadow-soft">
+          Carregando perfil ativo...
+        </div>
+      </div>
+    );
+  }
 
   return (
     <ProfileContext.Provider value={value}>{children}</ProfileContext.Provider>

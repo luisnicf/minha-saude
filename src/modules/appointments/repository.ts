@@ -175,8 +175,12 @@ export const appointmentsRepository = {
   },
 
   // --- CONSULTAS ---
-  async listAppointments(profileId?: string): Promise<AppointmentWithDetails[]> {
+  async listAppointments(
+    profileId?: string,
+    options?: { order?: 'asc' | 'desc' }
+  ): Promise<AppointmentWithDetails[]> {
     const activeProfileId = await resolveProfileId(profileId);
+    const direction = options?.order === 'desc' ? 'DESC' : 'ASC';
     return db.query<AppointmentWithDetails>(
       `SELECT
         a.*,
@@ -187,11 +191,11 @@ export const appointmentsRepository = {
         l.address AS location_address,
         p.title AS parent_title
       FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.id
-      LEFT JOIN locations l ON a.location_id = l.id
-      LEFT JOIN appointments p ON a.parent_appointment_id = p.id
+      LEFT JOIN doctors d ON a.doctor_id = d.id AND d.deleted_at IS NULL
+      LEFT JOIN locations l ON a.location_id = l.id AND l.deleted_at IS NULL
+      LEFT JOIN appointments p ON a.parent_appointment_id = p.id AND p.deleted_at IS NULL
       WHERE a.deleted_at IS NULL AND a.profile_id = ?
-      ORDER BY a.date_time ASC;`,
+      ORDER BY a.date_time ${direction};`,
       [activeProfileId]
     );
   },

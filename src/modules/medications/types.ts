@@ -81,6 +81,48 @@ export function isSosFrequency(frequency?: string | null): boolean {
   return normalized.includes('sos') || normalized.includes('se necessário');
 }
 
+export function getLocalTodayIsoDate(referenceMs: number = Date.now()): string {
+  const d = new Date(referenceMs);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+export type MedicationClinicalGroup = 'em_uso' | 'suspenso' | 'encerrado';
+
+/**
+ * Classifica clinicamente um medicamento respeitando is_active e end_date.
+ * - 'encerrado': possui data de término anterior à data de referência.
+ * - 'suspenso': não encerrado por data, porém pausado/inativo (is_active === false).
+ * - 'em_uso': ativo, não excluído e sem data de término passada.
+ */
+export function classifyMedicationClinicalGroup(
+  med: Pick<Medication, 'is_active' | 'end_date' | 'deleted_at'>,
+  referenceDateStr: string = getLocalTodayIsoDate()
+): MedicationClinicalGroup {
+  const endDate = med.end_date?.trim() || null;
+  if (endDate && endDate < referenceDateStr) {
+    return 'encerrado';
+  }
+  if (!med.is_active || Boolean(med.deleted_at)) {
+    return 'suspenso';
+  }
+  return 'em_uso';
+}
+
+/**
+ * Retorna true somente quando o medicamento está efetivamente em uso:
+ * ativo, não excluído, não pausado/suspenso e sem data de término passada.
+ */
+export function isMedicationCurrentlyInUse(
+  med: Pick<Medication, 'is_active' | 'end_date' | 'deleted_at'>,
+  referenceDateStr: string = getLocalTodayIsoDate()
+): boolean {
+  return (
+    !med.deleted_at &&
+    classifyMedicationClinicalGroup(med, referenceDateStr) === 'em_uso'
+  );
+}
+
 export function getSuggestedSchedulesForFrequency(
   frequency: string
 ): string[] | null {

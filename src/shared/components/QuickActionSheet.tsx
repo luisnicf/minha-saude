@@ -4,6 +4,7 @@ import {
   Activity,
   BookOpen,
   CalendarPlus,
+  ClipboardList,
   FilePlus2,
   Moon,
   Pill,
@@ -25,6 +26,13 @@ interface QuickActionItem {
 }
 
 const QUICK_ACTIONS: QuickActionItem[] = [
+  {
+    label: 'Ficha Clínica',
+    subtitle: 'Diagnósticos, alergias, histórico médico e PDF',
+    to: '/ficha-clinica',
+    icon: ClipboardList,
+    iconStyle: 'bg-tint-sage text-primary',
+  },
   {
     label: 'Registrar humor',
     subtitle: 'Como você está se sentindo agora',

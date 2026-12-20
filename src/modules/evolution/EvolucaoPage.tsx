@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { format, parseISO } from 'date-fns';
+import { format, isValid, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
   Activity,
@@ -26,6 +26,14 @@ import { medicationsRepository } from '../medications/repository';
 import type { MedicationLog } from '../medications/types';
 
 type RangeDays = 7 | 30 | 90;
+
+function formatSafeIso(iso: string, pattern: string, withLocale = false): string {
+  const parsed = parseISO(iso);
+  if (!isValid(parsed)) return '--/--';
+  return withLocale
+    ? format(parsed, pattern, { locale: ptBR })
+    : format(parsed, pattern);
+}
 
 export function EvolucaoPage() {
   const { activeProfile, activeProfileId } = useProfile();
@@ -93,9 +101,7 @@ export function EvolucaoPage() {
       avgScore: avgScore.toFixed(1).replace('.', ','),
       avgEnergy: avgEnergy.toFixed(1).replace('.', ','),
       avgAnxiety: avgAnxiety.toFixed(1).replace('.', ','),
-      labels: chronological.map((m) =>
-        format(parseISO(m.recorded_at), 'dd/MM')
-      ),
+      labels: chronological.map((m) => formatSafeIso(m.recorded_at, 'dd/MM')),
       scores: chronological.map((m) => getMoodMeta(m.mood).chartScore),
       energies: chronological.map((m) => m.energy),
       anxieties: chronological.map((m) => m.anxiety),
@@ -114,7 +120,7 @@ export function EvolucaoPage() {
       count: sleeps.length,
       avgDurationLabel: formatDuration(avgMinutes),
       avgQuality: avgQuality.toFixed(1).replace('.', ','),
-      labels: chronological.map((s) => format(parseISO(s.sleep_end), 'dd/MM')),
+      labels: chronological.map((s) => formatSafeIso(s.sleep_end, 'dd/MM')),
       hours: chronological.map(
         (s) => Math.round((s.duration_minutes / 60) * 10) / 10
       ),
@@ -140,9 +146,7 @@ export function EvolucaoPage() {
     const chronological = [...weights].slice(0, 14).reverse();
     if (chronological.length < 2) return null;
     return {
-      labels: chronological.map((w) =>
-        format(parseISO(w.recorded_at), 'dd/MM')
-      ),
+      labels: chronological.map((w) => formatSafeIso(w.recorded_at, 'dd/MM')),
       values: chronological.map((w) => w.weight_kg),
     };
   }, [weights]);
@@ -151,9 +155,7 @@ export function EvolucaoPage() {
     const chronological = [...bloodPressures].slice(0, 14).reverse();
     if (chronological.length < 2) return null;
     return {
-      labels: chronological.map((b) =>
-        format(parseISO(b.recorded_at), 'dd/MM')
-      ),
+      labels: chronological.map((b) => formatSafeIso(b.recorded_at, 'dd/MM')),
       systolic: chronological.map((b) => b.systolic),
       diastolic: chronological.map((b) => b.diastolic),
     };
@@ -189,6 +191,7 @@ export function EvolucaoPage() {
               key={option}
               type="button"
               onClick={() => {
+                if (option === days) return;
                 setLoading(true);
                 setDays(option);
               }}
@@ -490,9 +493,7 @@ export function EvolucaoPage() {
                     {String(weights[0].weight_kg).replace('.', ',')} kg
                   </span>
                   <span className="text-on-surface-variant">
-                    {format(parseISO(weights[0].recorded_at), 'dd/MM/yyyy', {
-                      locale: ptBR,
-                    })}
+                    {formatSafeIso(weights[0].recorded_at, 'dd/MM/yyyy', true)}
                   </span>
                 </div>
               )}
@@ -519,10 +520,10 @@ export function EvolucaoPage() {
                     {bloodPressures[0].diastolic} mmHg
                   </span>
                   <span className="text-on-surface-variant">
-                    {format(
-                      parseISO(bloodPressures[0].recorded_at),
+                    {formatSafeIso(
+                      bloodPressures[0].recorded_at,
                       'dd/MM/yyyy',
-                      { locale: ptBR }
+                      true
                     )}
                   </span>
                 </div>
@@ -554,9 +555,11 @@ export function EvolucaoPage() {
                     Última FC: {heartRates[0].bpm} bpm
                   </span>
                   <span className="text-on-surface-variant">
-                    {format(parseISO(heartRates[0].recorded_at), 'dd/MM/yyyy', {
-                      locale: ptBR,
-                    })}
+                    {formatSafeIso(
+                      heartRates[0].recorded_at,
+                      'dd/MM/yyyy',
+                      true
+                    )}
                   </span>
                 </div>
               )}

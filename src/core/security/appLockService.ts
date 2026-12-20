@@ -25,6 +25,16 @@ const LOCKED_UNTIL_KEY = 'security_pin_locked_until';
 
 const PBKDF2_ITERATIONS = 100_000;
 const PBKDF2_PREFIX = 'pbkdf2$';
+const MAX_LOCKOUT_SECONDS = 300;
+
+let monotonicLockoutUntilMs = 0;
+
+function getMonotonicNowMs(): number {
+  return typeof performance !== 'undefined' &&
+    typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
 
 export interface AppLockSettings {
   hasPin: boolean;
@@ -119,29 +129,31 @@ export async function derivePbkdf2Hash(
   salt: string,
   iterations = PBKDF2_ITERATIONS
 ): Promise<string> {
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const encoder = new TextEncoder();
-    const baseKey = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(pin),
-      { name: 'PBKDF2' },
-      false,
-      ['deriveBits']
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error(
+      'Web Crypto API indisponível neste contexto. Utilize HTTPS ou o aplicativo Android para proteger o PIN.'
     );
-    const derivedBits = await crypto.subtle.deriveBits(
-      {
-        name: 'PBKDF2',
-        salt: encoder.encode(salt),
-        iterations,
-        hash: 'SHA-256',
-      },
-      baseKey,
-      256
-    );
-    return `${PBKDF2_PREFIX}${iterations}$${bytesToHex(new Uint8Array(derivedBits))}`;
   }
 
-  return legacyHashPin(pin, salt);
+  const encoder = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(pin),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+  const derivedBits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: encoder.encode(salt),
+      iterations,
+      hash: 'SHA-256',
+    },
+    baseKey,
+    256
+  );
+  return `${PBKDF2_PREFIX}${iterations}$${bytesToHex(new Uint8Array(derivedBits))}`;
 }
 
 export function computeLockoutDurationSeconds(failedAttempts: number): number {
@@ -201,15 +213,30 @@ export const appLockService = {
   },
 
   async getRemainingLockoutSeconds(): Promise<number> {
+    const monoRemainingMs = monotonicLockoutUntilMs - getMonotonicNowMs();
+    const monoSeconds =
+      monoRemainingMs > 0 ? Math.ceil(monoRemainingMs / 1000) : 0;
+
     const lockedUntilRaw = await getSetting(LOCKED_UNTIL_KEY);
-    if (!lockedUntilRaw) return 0;
-    const lockedUntilMs = Number(lockedUntilRaw);
-    if (!Number.isFinite(lockedUntilMs)) return 0;
-    const remainingMs = lockedUntilMs - Date.now();
-    return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+    let wallSeconds = 0;
+    if (lockedUntilRaw) {
+      const lockedUntilMs = Number(lockedUntilRaw);
+      if (Number.isFinite(lockedUntilMs)) {
+        const remainingMs = lockedUntilMs - Date.now();
+        if (remainingMs > 0) {
+          wallSeconds = Math.min(
+            MAX_LOCKOUT_SECONDS,
+            Math.ceil(remainingMs / 1000)
+          );
+        }
+      }
+    }
+
+    return Math.max(monoSeconds, wallSeconds);
   },
 
   async resetFailedAttempts(): Promise<void> {
+    monotonicLockoutUntilMs = 0;
     await Promise.all([
       deleteSetting(FAILED_ATTEMPTS_KEY),
       deleteSetting(LOCKED_UNTIL_KEY),
@@ -293,6 +320,7 @@ export const appLockService = {
 
     const lockoutDuration = computeLockoutDurationSeconds(nextFailed);
     if (lockoutDuration > 0) {
+      monotonicLockoutUntilMs = getMonotonicNowMs() + lockoutDuration * 1000;
       await setSetting(
         LOCKED_UNTIL_KEY,
         String(Date.now() + lockoutDuration * 1000)

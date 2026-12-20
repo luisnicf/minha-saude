@@ -11,10 +11,15 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
+import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
+import { useProfile } from '../profile/ProfileProvider';
 import { journalRepository } from './repository';
 import type { JournalEntry } from './types';
 
 export function JournalPage() {
+  const { activeProfileId } = useProfile();
+  const { nowMs, refreshNow } = useCurrentTimestamp();
   const [entries, setEntries] = useState<JournalEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -25,16 +30,15 @@ export function JournalPage() {
   const loadEntries = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await journalRepository.listEntries();
+      const list = await journalRepository.listEntries(activeProfileId);
       setEntries(list);
+      refreshNow();
     } catch (error) {
       console.error('Erro ao carregar diário:', error);
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  const [nowMs] = useState(() => Date.now());
+  }, [activeProfileId, refreshNow]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadEntries());
@@ -77,9 +81,12 @@ export function JournalPage() {
     <div className="space-y-5 px-5 pt-4 pb-24">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
-            Anotações pessoais
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
+              Anotações pessoais
+            </p>
+            <ActiveProfileBadge />
+          </div>
           <h1 className="font-display text-2xl text-on-surface">
             Diário
           </h1>

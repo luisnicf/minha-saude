@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { format, parseISO } from 'date-fns';
+import { format, isValid, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { ArrowLeft, FileDown, Printer, Share2 } from 'lucide-react';
 import { nativeFileService } from '../../core/storage/nativeFileService';
@@ -11,6 +11,8 @@ import { medicationsRepository } from '../medications/repository';
 import type { Medication } from '../medications/types';
 import { examsRepository } from '../exams/repository';
 import type { ExamWithDetails } from '../exams/types';
+import { journalRepository } from '../journal/repository';
+import type { JournalEntry } from '../journal/types';
 import { moodRepository } from '../mood/repository';
 import { getMoodMeta, type MoodEntry } from '../mood/types';
 import { sleepRepository } from '../sleep/repository';
@@ -24,6 +26,24 @@ import type {
 
 function formatDecimalPt(val: number): string {
   return val.toFixed(1).replace('.', ',');
+}
+
+function formatSafeDate(iso: string, pattern: string): string {
+  const parsed = parseISO(iso);
+  return isValid(parsed) ? format(parsed, pattern) : '--/--/----';
+}
+
+/**
+ * Mantém acentuação completa do português (suportada por WinAnsi/Latin-1
+ * na fonte Helvetica do jsPDF) e remove apenas caracteres fora dessa faixa
+ * (como emojis) que renderizariam corrompidos no PDF.
+ */
+function sanitizePdfText(text: string): string {
+  return text
+    .replace(/\u2014/g, '-')
+    .replace(/\u2013/g, '-')
+    .replace(/\u2022/g, '-')
+    .replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
 }
 
 export function ConsultationSummaryPage() {
@@ -46,6 +66,7 @@ export function ConsultationSummaryPage() {
     []
   );
   const [heartRates, setHeartRates] = useState<HeartRateEntry[]>([]);
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
   const [issueDateLabel] = useState(() =>
     format(new Date(), "dd 'de' MMMM 'de' yyyy", { locale: ptBR })
   );
@@ -62,6 +83,7 @@ export function ConsultationSummaryPage() {
         weightList,
         bpList,
         hrList,
+        journalList,
       ] = await Promise.all([
         appointmentsRepository.listAppointments(activeProfileId),
         medicationsRepository.listMedications(activeProfileId),
@@ -71,6 +93,7 @@ export function ConsultationSummaryPage() {
         physicalRepository.listWeights(activeProfileId),
         physicalRepository.listBloodPressures(activeProfileId),
         physicalRepository.listHeartRates(activeProfileId),
+        journalRepository.listEntries(activeProfileId),
       ]);
 
       const cutoff = Date.now() - daysRange * 24 * 60 * 60 * 1000;
@@ -91,6 +114,11 @@ export function ConsultationSummaryPage() {
       setHeartRates(
         hrList.filter((h) => new Date(h.recorded_at).getTime() >= cutoff)
       );
+      setJournalEntries(
+        journalList
+          .filter((j) => new Date(j.recorded_at).getTime() >= cutoff)
+          .slice(0, 8)
+      );
     } catch (error) {
       console.error('Erro ao carregar resumo para consulta:', error);
     } finally {
@@ -103,6 +131,14 @@ export function ConsultationSummaryPage() {
   }, [loadSummary]);
 
   const physicalStats = useMemo(() => {
+    const weightRange =
+      weights.length > 0
+        ? {
+            min: Math.min(...weights.map((w) => w.weight_kg)),
+            max: Math.max(...weights.map((w) => w.weight_kg)),
+          }
+        : null;
+
     const bpAvg =
       bloodPressures.length > 0
         ? {
@@ -114,6 +150,10 @@ export function ConsultationSummaryPage() {
               bloodPressures.reduce((acc, b) => acc + b.diastolic, 0) /
                 bloodPressures.length
             ),
+            minSys: Math.min(...bloodPressures.map((b) => b.systolic)),
+            maxSys: Math.max(...bloodPressures.map((b) => b.systolic)),
+            minDia: Math.min(...bloodPressures.map((b) => b.diastolic)),
+            maxDia: Math.max(...bloodPressures.map((b) => b.diastolic)),
           }
         : null;
 
@@ -122,6 +162,14 @@ export function ConsultationSummaryPage() {
         ? Math.round(
             heartRates.reduce((acc, h) => acc + h.bpm, 0) / heartRates.length
           )
+        : null;
+
+    const hrRange =
+      heartRates.length > 0
+        ? {
+            min: Math.min(...heartRates.map((h) => h.bpm)),
+            max: Math.max(...heartRates.map((h) => h.bpm)),
+          }
         : null;
 
     const avgSleepMin =
@@ -146,8 +194,16 @@ export function ConsultationSummaryPage() {
           )
         : null;
 
-    return { bpAvg, hrAvg, avgSleepMin, avgEnergy, avgAnxiety };
-  }, [bloodPressures, heartRates, sleeps, moods]);
+    return {
+      weightRange,
+      bpAvg,
+      hrAvg,
+      hrRange,
+      avgSleepMin,
+      avgEnergy,
+      avgAnxiety,
+    };
+  }, [weights, bloodPressures, heartRates, sleeps, moods]);
 
   async function handleExportPdf() {
     setExportingPdf(true);
@@ -172,7 +228,7 @@ export function ConsultationSummaryPage() {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(12);
         doc.setTextColor(54, 83, 60);
-        doc.text(title, margin, y);
+        doc.text(sanitizePdfText(title), margin, y);
         y += 2;
         doc.setDrawColor(194, 200, 192);
         doc.line(margin, y, pageWidth - margin, y);
@@ -183,7 +239,10 @@ export function ConsultationSummaryPage() {
       };
 
       const addWrappedLine = (text: string, indent = 0) => {
-        const lines = doc.splitTextToSize(text, maxWidth - indent) as string[];
+        const lines = doc.splitTextToSize(
+          sanitizePdfText(text),
+          maxWidth - indent
+        ) as string[];
         for (const line of lines) {
           ensureSpace(6);
           doc.text(line, margin + indent, y);
@@ -195,7 +254,7 @@ export function ConsultationSummaryPage() {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(16);
       doc.setTextColor(54, 83, 60);
-      doc.text('Minha Saude - Resumo para Consulta', margin, y);
+      doc.text(sanitizePdfText('Minha Saúde - Resumo para Consulta'), margin, y);
       y += 7;
 
       doc.setFont('helvetica', 'normal');
@@ -203,7 +262,7 @@ export function ConsultationSummaryPage() {
       doc.setTextColor(66, 72, 66);
       const profileName = activeProfile?.name ?? 'Meu perfil';
       addWrappedLine(
-        `Perfil: ${profileName} | Emitido em ${issueDateLabel} | Ultimos ${daysRange} dias`
+        `Perfil: ${profileName} | Emitido em ${issueDateLabel} | Últimos ${daysRange} dias`
       );
       y += 4;
 
@@ -215,10 +274,10 @@ export function ConsultationSummaryPage() {
         for (const med of medications) {
           const sched =
             med.schedulesList.length > 0
-              ? ` | Horarios: ${med.schedulesList.join(', ')}`
+              ? ` | Horários: ${med.schedulesList.join(', ')}`
               : '';
           addWrappedLine(
-            `- ${med.name} — ${med.dosage} (${med.frequency})${sched}`,
+            `- ${med.name} - ${med.dosage} (${med.frequency})${sched}`,
             2
           );
         }
@@ -226,14 +285,14 @@ export function ConsultationSummaryPage() {
       y += 3;
 
       // Consultas
-      addSectionTitle(`Consultas no periodo (${appointments.length})`);
+      addSectionTitle(`Consultas no período (${appointments.length})`);
       if (appointments.length === 0) {
-        addWrappedLine('Nenhuma consulta registrada no periodo.');
+        addWrappedLine('Nenhuma consulta registrada no período.');
       } else {
         for (const appt of appointments) {
-          const dtLabel = format(parseISO(appt.date_time), 'dd/MM/yyyy HH:mm');
+          const dtLabel = formatSafeDate(appt.date_time, 'dd/MM/yyyy HH:mm');
           addWrappedLine(
-            `- ${dtLabel} — ${appt.title} (${appt.status})${appt.doctor_name ? ` | ${appt.doctor_name}` : ''}`,
+            `- ${dtLabel} - ${appt.title} (${appt.status})${appt.doctor_name ? ` | ${appt.doctor_name}` : ''}`,
             2
           );
         }
@@ -258,44 +317,63 @@ export function ConsultationSummaryPage() {
       );
       if (moods[0]) {
         addWrappedLine(
-          `Ultimo humor: ${getMoodMeta(moods[0].mood).label} (${format(parseISO(moods[0].recorded_at), 'dd/MM/yyyy')}) | Media energia: ${physicalStats.avgEnergy}/5 | Media ansiedade: ${physicalStats.avgAnxiety}/5`
+          `Último humor: ${getMoodMeta(moods[0].mood).label} (${formatSafeDate(moods[0].recorded_at, 'dd/MM/yyyy')}) | Média energia: ${physicalStats.avgEnergy}/5 | Média ansiedade: ${physicalStats.avgAnxiety}/5`
         );
       } else {
-        addWrappedLine('Humor: sem registros no periodo.');
+        addWrappedLine('Humor: sem registros no período.');
       }
       if (sleeps[0]) {
         addWrappedLine(
-          `Ultima noite de sono: ${formatDuration(sleeps[0].duration_minutes)} (qualidade ${sleeps[0].quality}/5) | Media no periodo: ${physicalStats.avgSleepMin ? formatDuration(physicalStats.avgSleepMin) : '-'}`
+          `Última noite de sono: ${formatDuration(sleeps[0].duration_minutes)} (qualidade ${sleeps[0].quality}/5) | Média no período: ${physicalStats.avgSleepMin ? formatDuration(physicalStats.avgSleepMin) : '-'}`
         );
       } else {
-        addWrappedLine('Sono: sem registros no periodo.');
+        addWrappedLine('Sono: sem registros no período.');
       }
       y += 3;
 
       // Medidas e sinais físicos
-      addSectionTitle('Medidas e sinais fisicos no periodo');
+      addSectionTitle('Medidas e sinais físicos no período');
       addWrappedLine(
         weights[0]
-          ? `Peso: ${weights.length} registro(s) | Ultimo: ${String(weights[0].weight_kg).replace('.', ',')} kg (${format(parseISO(weights[0].recorded_at), 'dd/MM/yyyy')})`
-          : 'Peso: nenhum registro no periodo.'
+          ? `Peso: ${weights.length} registro(s) | Último: ${String(weights[0].weight_kg).replace('.', ',')} kg (${formatSafeDate(weights[0].recorded_at, 'dd/MM/yyyy')})${physicalStats.weightRange ? ` | Mín/Máx: ${String(physicalStats.weightRange.min).replace('.', ',')} / ${String(physicalStats.weightRange.max).replace('.', ',')} kg` : ''}`
+          : 'Peso: nenhum registro no período.'
       );
       addWrappedLine(
         bloodPressures[0]
-          ? `Pressao arterial: ${bloodPressures.length} registro(s) | Ultima: ${bloodPressures[0].systolic}/${bloodPressures[0].diastolic} mmHg | Media: ${physicalStats.bpAvg?.sys}/${physicalStats.bpAvg?.dia} mmHg`
-          : 'Pressao arterial: nenhum registro no periodo.'
+          ? `Pressão arterial: ${bloodPressures.length} registro(s) | Última: ${bloodPressures[0].systolic}/${bloodPressures[0].diastolic} mmHg | Média: ${physicalStats.bpAvg?.sys}/${physicalStats.bpAvg?.dia} mmHg | Mín/Máx: ${physicalStats.bpAvg?.minSys}/${physicalStats.bpAvg?.minDia} a ${physicalStats.bpAvg?.maxSys}/${physicalStats.bpAvg?.maxDia} mmHg`
+          : 'Pressão arterial: nenhum registro no período.'
       );
       addWrappedLine(
         heartRates[0]
-          ? `Frequencia cardiaca: ${heartRates.length} registro(s) | Ultima: ${heartRates[0].bpm} bpm | Media: ${physicalStats.hrAvg} bpm`
-          : 'Frequencia cardiaca: nenhum registro no periodo.'
+          ? `Frequência cardíaca: ${heartRates.length} registro(s) | Última: ${heartRates[0].bpm} bpm | Média: ${physicalStats.hrAvg} bpm${physicalStats.hrRange ? ` | Mín/Máx: ${physicalStats.hrRange.min}/${physicalStats.hrRange.max} bpm` : ''}`
+          : 'Frequência cardíaca: nenhum registro no período.'
       );
+      y += 3;
+
+      // Diário / Anotações de sintomas no período
+      addSectionTitle(
+        `Anotações e sintomas recentes (${journalEntries.length})`
+      );
+      if (journalEntries.length === 0) {
+        addWrappedLine('Nenhuma anotação no diário neste período.');
+      } else {
+        for (const entry of journalEntries) {
+          const dtLabel = formatSafeDate(entry.recorded_at, 'dd/MM/yyyy');
+          const titlePart = entry.title ? `${entry.title}: ` : '';
+          const excerpt =
+            entry.content.length > 180
+              ? `${entry.content.slice(0, 177)}...`
+              : entry.content;
+          addWrappedLine(`- ${dtLabel} - ${titlePart}${excerpt}`, 2);
+        }
+      }
       y += 5;
 
       // Aviso informativo
       doc.setFontSize(8.5);
       doc.setTextColor(100, 105, 100);
       addWrappedLine(
-        'Documento gerado localmente pelo aplicativo Minha Saude para apoio a organizacao pessoal e conversa com profissionais de saude. Nao substitui avaliacao clinica ou diagnostico.'
+        'Documento gerado localmente pelo aplicativo Minha Saúde para apoio à organização pessoal e conversa com profissionais de saúde. Não substitui avaliação clínica ou diagnóstico.'
       );
 
       const pdfBlob = doc.output('blob');
@@ -502,6 +580,9 @@ export function ConsultationSummaryPage() {
                 {weights[0]
                   ? ` • Último: ${String(weights[0].weight_kg).replace('.', ',')} kg`
                   : ''}
+                {physicalStats.weightRange
+                  ? ` • Mín/Máx: ${String(physicalStats.weightRange.min).replace('.', ',')}/${String(physicalStats.weightRange.max).replace('.', ',')} kg`
+                  : ''}
               </p>
               <p>
                 Pressão arterial: {bloodPressures.length} registro(s)
@@ -509,15 +590,43 @@ export function ConsultationSummaryPage() {
                   ? ` • Última: ${bloodPressures[0].systolic}/${bloodPressures[0].diastolic} mmHg`
                   : ''}
                 {physicalStats.bpAvg
-                  ? ` • Média: ${physicalStats.bpAvg.sys}/${physicalStats.bpAvg.dia} mmHg`
+                  ? ` • Média: ${physicalStats.bpAvg.sys}/${physicalStats.bpAvg.dia} mmHg • Mín/Máx: ${physicalStats.bpAvg.minSys}/${physicalStats.bpAvg.minDia} a ${physicalStats.bpAvg.maxSys}/${physicalStats.bpAvg.maxDia}`
                   : ''}
               </p>
               <p>
                 Frequência cardíaca: {heartRates.length} registro(s)
                 {heartRates[0] ? ` • Última: ${heartRates[0].bpm} bpm` : ''}
                 {physicalStats.hrAvg ? ` • Média: ${physicalStats.hrAvg} bpm` : ''}
+                {physicalStats.hrRange
+                  ? ` • Mín/Máx: ${physicalStats.hrRange.min}/${physicalStats.hrRange.max} bpm`
+                  : ''}
               </p>
             </div>
+          </section>
+
+          <section className="rounded-xl bg-surface-container-low p-4 shadow-soft">
+            <h2 className="text-sm font-semibold text-on-surface">
+              Anotações do diário no período ({journalEntries.length})
+            </h2>
+            {journalEntries.length === 0 ? (
+              <p className="mt-2 text-xs text-on-surface-variant">
+                Nenhuma anotação registrada neste período.
+              </p>
+            ) : (
+              <ul className="mt-2.5 space-y-2 text-xs text-on-surface-variant">
+                {journalEntries.map((entry) => (
+                  <li key={entry.id}>
+                    <span className="font-tabular font-semibold text-on-surface">
+                      {formatSafeDate(entry.recorded_at, 'dd/MM/yyyy')}
+                    </span>
+                    {entry.title ? ` • ${entry.title}` : ''}:{' '}
+                    {entry.content.length > 160
+                      ? `${entry.content.slice(0, 157)}...`
+                      : entry.content}
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <p className="rounded-xl bg-surface-container p-3.5 text-xs leading-relaxed text-on-surface-variant">

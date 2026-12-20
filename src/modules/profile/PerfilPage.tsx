@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Bell,
   Building2,
   Check,
+  ClipboardList,
   Database,
   Edit3,
   Layers,
@@ -45,6 +46,7 @@ const OPTIONAL_MODULES = [
 ] as const;
 
 export function PerfilPage() {
+  const navigate = useNavigate();
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
 
@@ -208,14 +210,23 @@ export function PerfilPage() {
         </div>
 
         {activeProfile && (
-          <button
-            type="button"
-            onClick={() => startEditing(activeProfile)}
-            aria-label="Editar perfil ativo"
-            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-surface-container text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
-          >
-            <Edit3 className="h-4 w-4" aria-hidden="true" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Link
+              to="/ficha-clinica"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
+            >
+              <ClipboardList className="h-4 w-4" aria-hidden="true" />
+              <span>Ficha Clínica</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => startEditing(activeProfile)}
+              aria-label="Editar perfil ativo"
+              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-surface-container text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+            >
+              <Edit3 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
         )}
       </section>
 
@@ -496,6 +507,19 @@ export function PerfilPage() {
                   </button>
 
                   <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!selected) {
+                          await switchProfile(p.id);
+                        }
+                        navigate('/ficha-clinica');
+                      }}
+                      aria-label={`Abrir Ficha Clínica de ${p.name}`}
+                      className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-primary hover:bg-tint-sage"
+                    >
+                      <ClipboardList className="h-4 w-4" aria-hidden="true" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => startEditing(p)}

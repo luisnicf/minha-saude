@@ -10,6 +10,8 @@ import {
   Scale,
   Trash2,
 } from 'lucide-react';
+import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { useProfile } from '../profile/ProfileProvider';
 import { physicalRepository } from './repository';
 import {
   getBpReference,
@@ -31,6 +33,7 @@ interface DeleteTarget {
 }
 
 export function PhysicalPage() {
+  const { activeProfileId } = useProfile();
   const [searchParams] = useSearchParams();
   const initialParam = searchParams.get('tipo');
   const initialTab: PhysicalMetricType =
@@ -52,9 +55,9 @@ export function PhysicalPage() {
     setLoading(true);
     try {
       const [w, bp, hr] = await Promise.all([
-        physicalRepository.listWeights(),
-        physicalRepository.listBloodPressures(),
-        physicalRepository.listHeartRates(),
+        physicalRepository.listWeights(activeProfileId),
+        physicalRepository.listBloodPressures(activeProfileId),
+        physicalRepository.listHeartRates(activeProfileId),
       ]);
       setWeights(w);
       setBloodPressures(bp);
@@ -64,7 +67,7 @@ export function PhysicalPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeProfileId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadAll());
@@ -117,9 +120,12 @@ export function PhysicalPage() {
     <div className="space-y-5 px-5 pt-4 pb-24">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-coral">
-            Medidas e sinais
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-coral">
+              Medidas e sinais
+            </p>
+            <ActiveProfileBadge />
+          </div>
           <h1 className="font-display text-2xl text-on-surface">
             Saúde física
           </h1>

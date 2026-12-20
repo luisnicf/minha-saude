@@ -24,6 +24,7 @@ interface AppLockContextValue {
   biometricAvailable: boolean;
   biometricUnavailableReason: string | null;
   isLocked: boolean;
+  initializing: boolean;
   loading: boolean;
   lockNow: () => void;
   unlockWithPin: (pin: string) => Promise<PinVerifyResult>;
@@ -37,6 +38,40 @@ interface AppLockContextValue {
 
 const AppLockContext = createContext<AppLockContextValue | null>(null);
 
+// Permite suprimir temporariamente o auto-bloqueio (0s) durante fluxos
+// intencionais que abrem atividades externas no Android (seletor de arquivos / Share Sheet).
+let autoLockSuppressedUntilMs = 0;
+let activeExternalActions = 0;
+
+// oxlint-disable-next-line react/only-export-components
+export function suppressAutoLockTemporarily(durationMs = 60_000): void {
+  const target = Date.now() + Math.max(1_000, Math.min(durationMs, 180_000));
+  if (target > autoLockSuppressedUntilMs) {
+    autoLockSuppressedUntilMs = target;
+  }
+}
+
+// oxlint-disable-next-line react/only-export-components
+export async function withAutoLockSuppressed<T>(
+  action: () => Promise<T>,
+  graceAfterMs = 1_500
+): Promise<T> {
+  activeExternalActions += 1;
+  suppressAutoLockTemporarily(120_000);
+  try {
+    return await action();
+  } finally {
+    activeExternalActions = Math.max(0, activeExternalActions - 1);
+    if (activeExternalActions === 0) {
+      autoLockSuppressedUntilMs = Date.now() + graceAfterMs;
+    }
+  }
+}
+
+function isAutoLockSuppressedNow(): boolean {
+  return activeExternalActions > 0 || Date.now() < autoLockSuppressedUntilMs;
+}
+
 export function AppLockProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<AppLockSettings>({
     hasPin: false,
@@ -47,9 +82,11 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
   const [biometricUnavailableReason, setBiometricUnavailableReason] = useState<
     string | null
   >(null);
-  const [isLocked, setIsLocked] = useState<boolean>(false);
+  const [isLocked, setIsLocked] = useState<boolean>(true);
+  const [initializing, setInitializing] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(true);
   const backgroundAtRef = useRef<number | null>(null);
+  const suppressedHideRef = useRef<boolean>(false);
 
   const loadSecurityState = useCallback(
     async (options?: RefreshSecurityOptions) => {
@@ -78,6 +115,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
         console.error('Erro ao carregar configurações de bloqueio:', error);
       } finally {
         setLoading(false);
+        setInitializing(false);
       }
     },
     []
@@ -97,6 +135,12 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
 
   const handleBackgroundTransition = useCallback(() => {
     if (!settings.hasPin) return;
+    if (isAutoLockSuppressedNow()) {
+      suppressedHideRef.current = true;
+      backgroundAtRef.current = null;
+      return;
+    }
+    suppressedHideRef.current = false;
     if (settings.autoLockSeconds === 0) {
       setIsLocked(true);
       backgroundAtRef.current = null;
@@ -106,6 +150,17 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
   }, [settings.hasPin, settings.autoLockSeconds]);
 
   const handleForegroundTransition = useCallback(() => {
+    if (suppressedHideRef.current) {
+      suppressedHideRef.current = false;
+      if (activeExternalActions === 0) {
+        autoLockSuppressedUntilMs = Math.min(
+          autoLockSuppressedUntilMs,
+          Date.now() + 1_200
+        );
+      }
+      backgroundAtRef.current = null;
+      return;
+    }
     if (!settings.hasPin || settings.autoLockSeconds === 0) return;
     if (backgroundAtRef.current === null) return;
 
@@ -207,6 +262,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       biometricAvailable,
       biometricUnavailableReason,
       isLocked,
+      initializing,
       loading,
       lockNow,
       unlockWithPin,
@@ -222,6 +278,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       biometricAvailable,
       biometricUnavailableReason,
       isLocked,
+      initializing,
       loading,
       lockNow,
       unlockWithPin,

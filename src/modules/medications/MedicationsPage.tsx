@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { format, parseISO } from 'date-fns';
+import { format, isValid, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
   CheckCircle2,
@@ -14,6 +14,9 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
+import { useProfile } from '../profile/ProfileProvider';
 import { medicationsRepository } from './repository';
 import {
   isSosFrequency,
@@ -27,11 +30,15 @@ function nowLocalDateTimeInput(): string {
   return format(new Date(), "yyyy-MM-dd'T'HH:mm");
 }
 
-function getTodayDateString(): string {
-  return format(new Date(), 'yyyy-MM-dd');
+function formatSafeIsoDate(iso?: string | null): string {
+  if (!iso) return '--/--/----';
+  const parsed = parseISO(iso);
+  return isValid(parsed) ? format(parsed, 'dd/MM/yyyy') : '--/--/----';
 }
 
 export function MedicationsPage() {
+  const { activeProfileId } = useProfile();
+  const { nowMs, refreshNow } = useCurrentTimestamp();
   const [medications, setMedications] = useState<Medication[]>([]);
   const [todayDoses, setTodayDoses] = useState<TodayDoseItem[]>([]);
   const [logs, setLogs] = useState<MedicationLog[]>([]);
@@ -56,19 +63,20 @@ export function MedicationsPage() {
     setLoading(true);
     try {
       const [medList, doses, logList] = await Promise.all([
-        medicationsRepository.listMedications(),
-        medicationsRepository.getTodayDoses(),
-        medicationsRepository.listLogs(),
+        medicationsRepository.listMedications(activeProfileId),
+        medicationsRepository.getTodayDoses(activeProfileId),
+        medicationsRepository.listLogs(120, activeProfileId),
       ]);
       setMedications(medList);
       setTodayDoses(doses);
       setLogs(logList);
+      refreshNow();
     } catch (error) {
       console.error('Erro ao carregar medicamentos:', error);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeProfileId, refreshNow]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadAll());
@@ -152,7 +160,10 @@ export function MedicationsPage() {
     }
   }
 
-  const todayStr = useMemo(() => getTodayDateString(), []);
+  const todayStr = useMemo(
+    () => format(new Date(nowMs), 'yyyy-MM-dd'),
+    [nowMs]
+  );
 
   const activeSosMeds = useMemo(
     () =>
@@ -174,9 +185,12 @@ export function MedicationsPage() {
     <div className="space-y-5 px-5 pt-4 pb-24">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-            Rotina terapêutica
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+              Rotina terapêutica
+            </p>
+            <ActiveProfileBadge />
+          </div>
           <h1 className="font-display text-2xl text-on-surface">
             Medicamentos
           </h1>
@@ -452,10 +466,9 @@ export function MedicationsPage() {
                       </p>
                       {(med.start_date || med.end_date) && (
                         <p className="mt-1 text-[11px] text-on-surface-variant font-tabular">
-                          Início:{' '}
-                          {format(parseISO(med.start_date), 'dd/MM/yyyy')}
+                          Início: {formatSafeIsoDate(med.start_date)}
                           {med.end_date
-                            ? ` • Término: ${format(parseISO(med.end_date), 'dd/MM/yyyy')}`
+                            ? ` • Término: ${formatSafeIsoDate(med.end_date)}`
                             : ' • Uso contínuo'}
                         </p>
                       )}

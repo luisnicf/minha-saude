@@ -19,6 +19,8 @@ import {
   formatFileSize,
 } from '../../core/storage/attachmentStorage';
 import { nativeFileService } from '../../core/storage/nativeFileService';
+import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { useProfile } from '../profile/ProfileProvider';
 import { examsRepository } from './repository';
 import {
   EXAM_CATEGORIES,
@@ -28,6 +30,7 @@ import {
 } from './types';
 
 export function ExamsPage() {
+  const { activeProfileId } = useProfile();
   const [exams, setExams] = useState<ExamWithDetails[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -50,14 +53,14 @@ export function ExamsPage() {
   const loadExams = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await examsRepository.listExams();
+      const list = await examsRepository.listExams(activeProfileId);
       setExams(list);
     } catch (error) {
       console.error('Erro ao carregar exames:', error);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeProfileId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadExams());
@@ -182,9 +185,12 @@ export function ExamsPage() {
     <div className="space-y-5 px-5 pt-4 pb-24">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
-            Registros e anexos
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
+              Registros e anexos
+            </p>
+            <ActiveProfileBadge />
+          </div>
           <h1 className="font-display text-2xl text-on-surface">Exames</h1>
         </div>
 

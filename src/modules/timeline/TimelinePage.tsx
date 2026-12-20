@@ -12,6 +12,7 @@ import {
   Pill,
   Smile,
 } from 'lucide-react';
+import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
 import { useProfile } from '../profile/ProfileProvider';
 import { appointmentsRepository } from '../appointments/repository';
 import { moodRepository } from '../mood/repository';
@@ -75,6 +76,7 @@ function renderCategoryBadge(category: Exclude<TimelineCategory, 'all'>) {
 
 export function TimelinePage() {
   const { activeProfileId } = useProfile();
+  const { nowMs, refreshNow } = useCurrentTimestamp();
 
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<TimelineItem[]>([]);
@@ -229,14 +231,13 @@ export function TimelinePage() {
       );
 
       setItems(combined);
+      refreshNow();
     } catch (error) {
       console.error('Erro ao carregar linha do tempo:', error);
     } finally {
       setLoading(false);
     }
-  }, [activeProfileId]);
-
-  const [nowMs] = useState(() => Date.now());
+  }, [activeProfileId, refreshNow]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadTimeline());

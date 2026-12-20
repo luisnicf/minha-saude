@@ -1,5 +1,6 @@
 import { db } from '../../core/database/connection';
 import { DEFAULT_PROFILE_ID } from '../../core/database/migrations';
+import { rescheduleAllNotifications } from '../../core/notifications/notificationSync';
 import { generateId, nowIso } from '../../shared/utils/id';
 import type {
   Profile,
@@ -191,6 +192,9 @@ export const profilesRepository = {
         DEFAULT_PROFILE_ID;
       await this.setActiveProfileId(nextId);
     }
+
+    // Cancela imediatamente lembretes vinculados ao perfil excluído
+    await rescheduleAllNotifications();
   },
 
   async listModulesForProfile(profileId: string): Promise<ProfileModulePreference[]> {

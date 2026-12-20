@@ -1,6 +1,25 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { withAutoLockSuppressed } from '../security/appLockProvider';
+
+const EXPORTS_CACHE_DIR = 'exports';
+const EXPORT_CLEANUP_DELAY_MS = 60_000;
+
+function scheduleTempFileCleanup(relativePath: string): void {
+  if (!Capacitor.isNativePlatform()) return;
+  const runCleanup = () => {
+    void Filesystem.deleteFile({
+      path: relativePath,
+      directory: Directory.Cache,
+    }).catch(() => undefined);
+  };
+  if (typeof window !== 'undefined') {
+    window.setTimeout(runCleanup, EXPORT_CLEANUP_DELAY_MS);
+  } else {
+    setTimeout(runCleanup, EXPORT_CLEANUP_DELAY_MS);
+  }
+}
 
 function sanitizeFileName(name: string): string {
   const cleaned = name
@@ -42,6 +61,23 @@ export const nativeFileService = {
     return Capacitor.isNativePlatform();
   },
 
+  /**
+   * Remove arquivos sensíveis temporários (backups, PDFs de exames e resumos)
+   * que possam ter permanecido em Directory.Cache/exports após compartilhamentos.
+   */
+  async cleanupExportCache(): Promise<void> {
+    if (!Capacitor.isNativePlatform()) return;
+    try {
+      await Filesystem.rmdir({
+        path: EXPORTS_CACHE_DIR,
+        directory: Directory.Cache,
+        recursive: true,
+      });
+    } catch {
+      // Diretório ainda não existe ou já foi removido
+    }
+  },
+
   async exportTextFile(options: {
     fileName: string;
     content: string;
@@ -52,20 +88,28 @@ export const nativeFileService = {
     const safeName = sanitizeFileName(options.fileName);
 
     if (Capacitor.isNativePlatform()) {
+      await this.cleanupExportCache();
+      const relativePath = `${EXPORTS_CACHE_DIR}/${safeName}`;
       const writeRes = await Filesystem.writeFile({
-        path: `exports/${safeName}`,
+        path: relativePath,
         data: options.content,
         directory: Directory.Cache,
         encoding: Encoding.UTF8,
         recursive: true,
       });
 
-      await Share.share({
-        title: options.shareTitle,
-        text: options.shareText,
-        files: [writeRes.uri],
-        dialogTitle: options.shareTitle,
-      });
+      try {
+        await withAutoLockSuppressed(() =>
+          Share.share({
+            title: options.shareTitle,
+            text: options.shareText,
+            files: [writeRes.uri],
+            dialogTitle: options.shareTitle,
+          })
+        );
+      } finally {
+        scheduleTempFileCleanup(relativePath);
+      }
 
       return { mode: 'native-share', uri: writeRes.uri };
     }
@@ -84,22 +128,30 @@ export const nativeFileService = {
     const safeName = sanitizeFileName(options.fileName);
 
     if (Capacitor.isNativePlatform()) {
+      await this.cleanupExportCache();
       const buffer = await options.blob.arrayBuffer();
       const base64 = arrayBufferToBase64(buffer);
+      const relativePath = `${EXPORTS_CACHE_DIR}/${safeName}`;
 
       const writeRes = await Filesystem.writeFile({
-        path: `exports/${safeName}`,
+        path: relativePath,
         data: base64,
         directory: Directory.Cache,
         recursive: true,
       });
 
-      await Share.share({
-        title: options.shareTitle,
-        text: options.shareText,
-        files: [writeRes.uri],
-        dialogTitle: options.shareTitle,
-      });
+      try {
+        await withAutoLockSuppressed(() =>
+          Share.share({
+            title: options.shareTitle,
+            text: options.shareText,
+            files: [writeRes.uri],
+            dialogTitle: options.shareTitle,
+          })
+        );
+      } finally {
+        scheduleTempFileCleanup(relativePath);
+      }
 
       return { mode: 'native-share', uri: writeRes.uri };
     }

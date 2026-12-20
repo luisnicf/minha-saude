@@ -18,8 +18,14 @@ import {
   Upload,
 } from 'lucide-react';
 import { db } from '../../core/database/connection';
-import { notificationService } from '../../core/notifications/notificationService';
-import { useAppLock } from '../../core/security/appLockProvider';
+import {
+  notificationService,
+  type ExactAlarmStatus,
+} from '../../core/notifications/notificationService';
+import {
+  suppressAutoLockTemporarily,
+  useAppLock,
+} from '../../core/security/appLockProvider';
 import { isValidSixDigitPin } from '../../core/security/appLockService';
 import { nativeFileService } from '../../core/storage/nativeFileService';
 import { useTheme } from '../../shared/theme/ThemeProvider';
@@ -85,6 +91,8 @@ export function SettingsPage() {
   const [decryptError, setDecryptError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [exactAlarmStatus, setExactAlarmStatus] =
+    useState<ExactAlarmStatus>('not-applicable');
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -99,9 +107,13 @@ export function SettingsPage() {
 
   const fetchPrefs = useCallback(async () => {
     try {
-      const rows = await db.query<NotificationPrefs>(
-        'SELECT mood_reminder_enabled, mood_reminder_time, sleep_reminder_enabled, sleep_reminder_time FROM notification_preferences WHERE id = 1;'
-      );
+      const [rows, exactStatus] = await Promise.all([
+        db.query<NotificationPrefs>(
+          'SELECT mood_reminder_enabled, mood_reminder_time, sleep_reminder_enabled, sleep_reminder_time FROM notification_preferences WHERE id = 1;'
+        ),
+        notificationService.checkExactAlarmStatus(),
+      ]);
+      setExactAlarmStatus(exactStatus);
       if (rows[0]) {
         setPrefs({
           mood_reminder_enabled: Number(rows[0].mood_reminder_enabled ?? 0),
@@ -800,6 +812,28 @@ export function SettingsPage() {
           </div>
         )}
 
+        {exactAlarmStatus === 'denied' && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-tint-coral p-3 text-xs text-coral"
+          >
+            <p className="leading-relaxed">
+              No Android 14+, ative a permissão de <strong>Alarmes e lembretes exatos</strong> para que os avisos de medicamentos e consultas toquem no horário exato.
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                suppressAutoLockTemporarily(60_000);
+                const updated = await notificationService.openExactAlarmSettings();
+                setExactAlarmStatus(updated);
+              }}
+              className="min-h-[40px] rounded-full bg-coral px-3.5 py-1.5 text-xs font-semibold text-coral-foreground"
+            >
+              Permitir alarmes exatos
+            </button>
+          </div>
+        )}
+
         <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
@@ -900,7 +934,10 @@ export function SettingsPage() {
           <button
             type="button"
             disabled={importing}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              suppressAutoLockTemporarily(90_000);
+              fileInputRef.current?.click();
+            }}
             className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-surface-container px-4 py-2.5 text-xs font-semibold text-on-surface transition-colors hover:bg-surface-container-high disabled:opacity-60"
           >
             <Upload className="h-4 w-4" aria-hidden="true" />

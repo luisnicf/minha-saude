@@ -8,6 +8,7 @@ import {
   BookOpen,
   Calendar,
   CheckCircle2,
+  ClipboardList,
   Clock,
   FileText,
   Moon,
@@ -17,6 +18,7 @@ import {
   Sparkles,
   UserCircle2,
 } from 'lucide-react';
+import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
 import { useProfile } from '../profile/ProfileProvider';
 import { PROFILE_ACCENT_STYLES } from '../profile/types';
 import { appointmentsRepository } from '../appointments/repository';
@@ -41,9 +43,10 @@ export function DashboardPage() {
   const [todayDoses, setTodayDoses] = useState<TodayDoseItem[]>([]);
   const [recentJournal, setRecentJournal] = useState<JournalEntry[]>([]);
 
-  const [todayLabel] = useState(() =>
-    format(new Date(), "EEEE, d 'de' MMMM", { locale: ptBR })
-  );
+  const { nowMs } = useCurrentTimestamp();
+  const todayLabel = format(new Date(nowMs), "EEEE, d 'de' MMMM", {
+    locale: ptBR,
+  });
 
   useEffect(() => {
     let active = true;
@@ -152,6 +155,26 @@ export function DashboardPage() {
           <span>Novo exame</span>
         </Link>
       </section>
+
+      <Link
+        to="/ficha-clinica"
+        className="flex items-center justify-between gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft transition-colors hover:bg-surface-container"
+      >
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-sage text-primary">
+            <ClipboardList className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div>
+            <p className="text-sm font-semibold text-on-surface">
+              Ficha Clínica completa
+            </p>
+            <p className="text-xs text-on-surface-variant">
+              Diagnósticos, alergias, histórico médico e resumo em PDF.
+            </p>
+          </div>
+        </div>
+        <ArrowRight className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+      </Link>
 
       {loading ? (
         <div className="space-y-3">

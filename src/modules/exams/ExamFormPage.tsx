@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import { ArrowLeft, Paperclip, Save, Trash2 } from 'lucide-react';
+import { suppressAutoLockTemporarily } from '../../core/security/appLockProvider';
 import { formatFileSize } from '../../core/storage/attachmentStorage';
 import { appointmentsRepository } from '../appointments/repository';
 import type {
@@ -45,6 +46,7 @@ export function ExamFormPage() {
   const [newFiles, setNewFiles] = useState<File[]>([]);
 
   const [loading, setLoading] = useState(true);
+  const [notFound, setNotFound] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -63,6 +65,7 @@ export function ExamFormPage() {
       if (id) {
         const exam = await examsRepository.getById(id);
         if (!exam) {
+          setNotFound(true);
           setErrorMessage('Exame não encontrado.');
           return;
         }
@@ -194,6 +197,22 @@ export function ExamFormPage() {
 
       {loading ? (
         <div className="h-56 animate-pulse rounded-xl bg-surface-container-low" />
+      ) : notFound ? (
+        <div className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
+          <p className="text-sm font-semibold text-on-surface">
+            Registro indisponível para edição
+          </p>
+          <p className="mt-1 text-xs text-on-surface-variant">
+            Este exame pode ter sido excluído ou não existe neste perfil.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/exames', { replace: true })}
+            className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-full bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground"
+          >
+            Voltar para exames
+          </button>
+        </div>
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
           <section className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft">
@@ -392,6 +411,7 @@ export function ExamFormPage() {
                 type="file"
                 multiple
                 accept="application/pdf,image/*"
+                onClick={() => suppressAutoLockTemporarily(90_000)}
                 onChange={handleFileChange}
                 className="hidden"
               />

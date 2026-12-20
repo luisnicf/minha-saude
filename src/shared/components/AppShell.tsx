@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ClipboardList,
   Clock,
   Compass,
   HeartHandshake,
@@ -36,6 +37,7 @@ const LEFT_DESTINATIONS: NavDestination[] = [
     icon: HeartHandshake,
     matches: (p) =>
       p.startsWith('/minha-saude') ||
+      p.startsWith('/ficha-clinica') ||
       p.startsWith('/medicamentos') ||
       p.startsWith('/exames') ||
       p.startsWith('/saude-fisica') ||
@@ -73,6 +75,7 @@ export function AppShell() {
   const [sheetOpen, setSheetOpen] = useState(false);
 
   const isHistoryRoute = pathname.startsWith('/historico');
+  const isClinicalRoute = pathname.startsWith('/ficha-clinica');
 
   function renderNavButton(dest: NavDestination) {
     const IconComp = dest.icon;
@@ -105,7 +108,22 @@ export function AppShell() {
             <span>Minha Saúde</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => navigate('/ficha-clinica')}
+              aria-current={isClinicalRoute ? 'page' : undefined}
+              aria-label="Abrir Ficha Clínica"
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                isClinicalRoute
+                  ? 'bg-primary text-primary-foreground'
+                  : 'bg-tint-sage text-primary hover:bg-surface-container-high'
+              }`}
+            >
+              <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Ficha Clínica</span>
+            </button>
+
             <button
               type="button"
               onClick={() => navigate(isHistoryRoute ? '/' : '/historico')}
@@ -119,7 +137,7 @@ export function AppShell() {
               }`}
             >
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Linha do tempo</span>
+              <span className="hidden sm:inline">Linha do tempo</span>
             </button>
 
             {lockSettings.hasPin && (

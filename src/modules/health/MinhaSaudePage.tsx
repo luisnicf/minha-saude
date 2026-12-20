@@ -4,6 +4,7 @@ import {
   Baby,
   BookOpen,
   Calendar,
+  ClipboardList,
   FileText,
   HeartHandshake,
   HeartPulse,
@@ -28,6 +29,17 @@ interface ModuleCardItem {
 }
 
 const CORE_MODULES: ModuleCardItem[] = [
+  {
+    id: 'clinical-record',
+    title: 'Ficha Clínica',
+    description:
+      'Diagnósticos, alergias, histórico médico, antecedentes familiares e resumo em PDF.',
+    to: '/ficha-clinica',
+    icon: ClipboardList,
+    badgeText: 'Prontuário completo',
+    surfaceClass: 'bg-surface-container-low hover:bg-surface-container',
+    iconContainerClass: 'bg-tint-sage text-primary',
+  },
   {
     id: 'medications',
     title: 'Medicamentos',

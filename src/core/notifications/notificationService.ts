@@ -6,6 +6,19 @@ import {
 
 const MAX_FINITE_MED_NOTIFICATIONS = 60;
 const FINITE_MED_WINDOW_DAYS = 30;
+export const GLOBAL_ALARM_BUDGET = 400;
+
+export type ExactAlarmStatus =
+  | 'granted'
+  | 'denied'
+  | 'prompt'
+  | 'prompt-with-rationale'
+  | 'not-applicable';
+
+export interface CancelNotificationsOptions {
+  preserveActiveSnoozes?: boolean;
+  activeMedicationIds?: Set<string>;
+}
 
 export function isSosMedicationFrequency(frequency?: string | null): boolean {
   if (!frequency) return false;
@@ -58,13 +71,69 @@ export const notificationService = {
     }
   },
 
-  async cancelAllScheduledNotifications(): Promise<void> {
+  async checkExactAlarmStatus(): Promise<ExactAlarmStatus> {
+    if (!Capacitor.isNativePlatform()) return 'not-applicable';
+    try {
+      if (typeof LocalNotifications.checkExactNotificationSetting !== 'function') {
+        return 'not-applicable';
+      }
+      const res = await LocalNotifications.checkExactNotificationSetting();
+      return (res.exact_alarm as ExactAlarmStatus) ?? 'not-applicable';
+    } catch {
+      return 'not-applicable';
+    }
+  },
+
+  async openExactAlarmSettings(): Promise<ExactAlarmStatus> {
+    if (!Capacitor.isNativePlatform()) return 'not-applicable';
+    try {
+      if (typeof LocalNotifications.changeExactNotificationSetting !== 'function') {
+        return 'not-applicable';
+      }
+      const res = await LocalNotifications.changeExactNotificationSetting();
+      return (res.exact_alarm as ExactAlarmStatus) ?? 'not-applicable';
+    } catch {
+      return 'not-applicable';
+    }
+  },
+
+  async cancelAllScheduledNotifications(
+    options?: CancelNotificationsOptions
+  ): Promise<void> {
     if (!Capacitor.isNativePlatform()) return;
     try {
       const pending = await LocalNotifications.getPending();
-      if (pending.notifications.length > 0) {
+      const nowMs = Date.now();
+      const toCancel = pending.notifications.filter((n) => {
+        if (!options?.preserveActiveSnoozes) return true;
+        const extra = n.extra as
+          | {
+              type?: string;
+              medicationId?: string;
+              triggerAtMs?: number;
+            }
+          | undefined;
+        if (extra?.type !== 'medication_snooze') return true;
+        if (
+          options.activeMedicationIds &&
+          extra.medicationId &&
+          !options.activeMedicationIds.has(extra.medicationId)
+        ) {
+          return true;
+        }
+        const triggerMs =
+          typeof extra.triggerAtMs === 'number'
+            ? extra.triggerAtMs
+            : n.schedule?.at
+              ? new Date(n.schedule.at).getTime()
+              : nowMs + 1;
+        // Preserva snoozes ainda futuros
+        return Number.isNaN(triggerMs) || triggerMs <= nowMs;
+      });
+
+      if (toCancel.length > 0) {
         await LocalNotifications.cancel({
-          notifications: pending.notifications.map((n) => ({ id: n.id })),
+          notifications: toCancel.map((n) => ({ id: n.id })),
         });
       }
     } catch (error) {
@@ -72,35 +141,56 @@ export const notificationService = {
     }
   },
 
-  async scheduleMedicationReminders(med: {
-    id: string;
-    name: string;
-    dosage: string;
-    frequency?: string | null;
-    schedules: string[];
-    start_date?: string | null;
-    end_date?: string | null;
-    is_active: boolean;
-  }): Promise<void> {
-    await this.cancelMedicationReminders(med.id);
+  async scheduleMedicationReminders(
+    med: {
+      id: string;
+      name: string;
+      dosage: string;
+      frequency?: string | null;
+      schedules: string[];
+      start_date?: string | null;
+      end_date?: string | null;
+      is_active: boolean;
+      profile_name?: string | null;
+    },
+    options?: {
+      skipPermissionRequest?: boolean;
+      maxNotifications?: number;
+      skipCancel?: boolean;
+    }
+  ): Promise<number> {
+    if (!options?.skipCancel) {
+      await this.cancelMedicationReminders(med.id);
+    }
 
     if (
       !med.is_active ||
       isSosMedicationFrequency(med.frequency) ||
       med.schedules.length === 0
     ) {
-      return;
+      return 0;
     }
-    if (!Capacitor.isNativePlatform()) return;
+    if (!Capacitor.isNativePlatform()) return 0;
 
     const todayStr = getLocalTodayDateString();
     if (med.end_date && med.end_date < todayStr) {
       // Tratamento já encerrado — não agendar lembretes
-      return;
+      return 0;
     }
 
-    const granted = await this.requestPermissions();
-    if (!granted) return;
+    if (!options?.skipPermissionRequest) {
+      const granted = await this.requestPermissions();
+      if (!granted) return 0;
+    }
+
+    const maxAllowed = Math.max(
+      0,
+      Math.min(
+        MAX_FINITE_MED_NOTIFICATIONS,
+        options?.maxNotifications ?? MAX_FINITE_MED_NOTIFICATIONS
+      )
+    );
+    if (maxAllowed === 0) return 0;
 
     const validTimes = med.schedules
       .map((timeStr) => {
@@ -121,8 +211,9 @@ export const notificationService = {
       })
       .filter((t): t is NonNullable<typeof t> => t !== null);
 
-    if (validTimes.length === 0) return;
+    if (validTimes.length === 0) return 0;
 
+    const profilePrefix = med.profile_name ? `[${med.profile_name}] ` : '';
     const hasFiniteEnd = Boolean(med.end_date);
     const startsInFuture = Boolean(med.start_date && med.start_date > todayStr);
 
@@ -146,13 +237,10 @@ export const notificationService = {
       const nowMs = Date.now();
       const cursor = new Date(startDateObj.getTime());
 
-      while (
-        cursor <= effectiveEnd &&
-        notifications.length < MAX_FINITE_MED_NOTIFICATIONS
-      ) {
+      while (cursor <= effectiveEnd && notifications.length < maxAllowed) {
         const dayKey = formatLocalDate(cursor);
         for (const { timeStr, hour, minute } of validTimes) {
-          if (notifications.length >= MAX_FINITE_MED_NOTIFICATIONS) break;
+          if (notifications.length >= maxAllowed) break;
           const triggerAt = new Date(
             cursor.getFullYear(),
             cursor.getMonth(),
@@ -166,7 +254,7 @@ export const notificationService = {
 
           notifications.push({
             id: hashToNotificationId(`med-${med.id}-${dayKey}-${timeStr}`),
-            title: `Hora do medicamento: ${med.name}`,
+            title: `${profilePrefix}Hora do medicamento: ${med.name}`,
             body: `Dose programada: ${med.dosage} (${timeStr})`,
             schedule: {
               at: triggerAt,
@@ -184,10 +272,10 @@ export const notificationService = {
       }
     } else {
       // Uso contínuo já iniciado: repetição diária por horário
-      validTimes.forEach(({ timeStr, hour, minute }, index) => {
+      validTimes.slice(0, maxAllowed).forEach(({ timeStr, hour, minute }, index) => {
         notifications.push({
           id: hashToNotificationId(`med-${med.id}-${index}`),
-          title: `Hora do medicamento: ${med.name}`,
+          title: `${profilePrefix}Hora do medicamento: ${med.name}`,
           body: `Dose programada: ${med.dosage} (${timeStr})`,
           schedule: {
             on: { hour, minute },
@@ -206,10 +294,12 @@ export const notificationService = {
     if (notifications.length > 0) {
       try {
         await LocalNotifications.schedule({ notifications });
+        return notifications.length;
       } catch (error) {
         console.error('Erro ao agendar lembretes de medicamento:', error);
       }
     }
+    return 0;
   },
 
   async cancelMedicationReminders(medicationId: string): Promise<void> {
@@ -243,37 +333,51 @@ export const notificationService = {
     }
   },
 
-  async scheduleAppointmentReminder(appointment: {
-    id: string;
-    title: string;
-    date_time: string;
-    reminder_minutes?: number | null;
-    status?: string;
-    location_name?: string | null;
-  }): Promise<void> {
-    await this.cancelAppointmentReminder(appointment.id);
+  async scheduleAppointmentReminder(
+    appointment: {
+      id: string;
+      title: string;
+      date_time: string;
+      reminder_minutes?: number | null;
+      status?: string;
+      location_name?: string | null;
+      profile_name?: string | null;
+    },
+    options?: {
+      skipPermissionRequest?: boolean;
+      skipCancel?: boolean;
+    }
+  ): Promise<number> {
+    if (!options?.skipCancel) {
+      await this.cancelAppointmentReminder(appointment.id);
+    }
 
-    if (!Capacitor.isNativePlatform()) return;
-    if (appointment.status && appointment.status !== 'agendada') return;
+    if (!Capacitor.isNativePlatform()) return 0;
+    if (appointment.status && appointment.status !== 'agendada') return 0;
     if (
       appointment.reminder_minutes === null ||
       appointment.reminder_minutes === undefined ||
       appointment.reminder_minutes < 0
     ) {
-      return;
+      return 0;
     }
 
     const appointmentDate = new Date(appointment.date_time);
-    if (Number.isNaN(appointmentDate.getTime())) return;
+    if (Number.isNaN(appointmentDate.getTime())) return 0;
 
     const triggerAt = new Date(
       appointmentDate.getTime() - appointment.reminder_minutes * 60 * 1000
     );
-    if (triggerAt.getTime() <= Date.now()) return;
+    if (triggerAt.getTime() <= Date.now()) return 0;
 
-    const granted = await this.requestPermissions();
-    if (!granted) return;
+    if (!options?.skipPermissionRequest) {
+      const granted = await this.requestPermissions();
+      if (!granted) return 0;
+    }
 
+    const profilePrefix = appointment.profile_name
+      ? `[${appointment.profile_name}] `
+      : '';
     const locationSuffix = appointment.location_name
       ? ` em ${appointment.location_name}`
       : '';
@@ -287,7 +391,7 @@ export const notificationService = {
         notifications: [
           {
             id: hashToNotificationId(`appt-${appointment.id}`),
-            title: 'Lembrete de consulta',
+            title: `${profilePrefix}Lembrete de consulta`,
             body: bodyText,
             schedule: {
               at: triggerAt,
@@ -300,8 +404,10 @@ export const notificationService = {
           },
         ],
       });
+      return 1;
     } catch (error) {
       console.error('Erro ao agendar lembrete de consulta:', error);
+      return 0;
     }
   },
 
@@ -353,6 +459,7 @@ export const notificationService = {
             extra: {
               type: 'medication_snooze',
               medicationId: med.id,
+              triggerAtMs: triggerAt.getTime(),
             },
           },
         ],
@@ -365,9 +472,10 @@ export const notificationService = {
   async scheduleDailyCheckIn(
     type: 'mood' | 'sleep',
     enabled: boolean,
-    timeStr: string
-  ): Promise<void> {
-    if (!Capacitor.isNativePlatform()) return;
+    timeStr: string,
+    options?: { skipPermissionRequest?: boolean }
+  ): Promise<number> {
+    if (!Capacitor.isNativePlatform()) return 0;
     const notifId = hashToNotificationId(`daily-checkin-${type}`);
 
     try {
@@ -376,14 +484,16 @@ export const notificationService = {
       // ignora se ainda não existia
     }
 
-    if (!enabled) return;
-    const granted = await this.requestPermissions();
-    if (!granted) return;
+    if (!enabled) return 0;
+    if (!options?.skipPermissionRequest) {
+      const granted = await this.requestPermissions();
+      if (!granted) return 0;
+    }
 
     const [hourStr, minuteStr] = timeStr.split(':');
     const hour = Number(hourStr);
     const minute = Number(minuteStr);
-    if (Number.isNaN(hour) || Number.isNaN(minute)) return;
+    if (Number.isNaN(hour) || Number.isNaN(minute)) return 0;
 
     try {
       await LocalNotifications.schedule({
@@ -407,8 +517,10 @@ export const notificationService = {
           },
         ],
       });
+      return 1;
     } catch (error) {
       console.error(`Erro ao agendar check-in diário (${type}):`, error);
+      return 0;
     }
   },
 

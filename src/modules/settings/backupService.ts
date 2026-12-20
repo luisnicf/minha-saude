@@ -9,6 +9,7 @@ import {
   isEncryptedBackupEnvelope,
 } from '../../core/security/backupCrypto';
 import { attachmentStorage } from '../../core/storage/attachmentStorage';
+import { nativeFileService } from '../../core/storage/nativeFileService';
 
 const PROFILE_TABLES = ['profiles', 'profile_modules'] as const;
 
@@ -28,7 +29,24 @@ const DOMAIN_TABLES = [
   'attachments',
 ] as const;
 
+const CLINICAL_TABLES = [
+  'clinical_profiles',
+  'clinical_conditions',
+  'clinical_condition_history',
+  'medical_history_events',
+  'clinical_allergies',
+  'family_history_entries',
+  'clinical_notes',
+] as const;
+
 const SYSTEM_TABLES = ['notification_preferences', 'app_settings'] as const;
+
+const BACKUP_TABLES_V3 = [
+  ...PROFILE_TABLES,
+  ...DOMAIN_TABLES,
+  ...CLINICAL_TABLES,
+  ...SYSTEM_TABLES,
+] as const;
 
 const BACKUP_TABLES_V2 = [
   ...PROFILE_TABLES,
@@ -38,9 +56,35 @@ const BACKUP_TABLES_V2 = [
 
 const BACKUP_TABLES_V1 = [...DOMAIN_TABLES, ...SYSTEM_TABLES] as const;
 
-type TableNameV2 = (typeof BACKUP_TABLES_V2)[number];
+type TableNameV3 = (typeof BACKUP_TABLES_V3)[number];
 
 const SECURITY_KEY_SET = new Set<string>(SECURITY_SETTING_KEYS);
+
+const SOFT_DELETABLE_TABLES = new Set<string>([
+  'profiles',
+  'doctors',
+  'locations',
+  'appointments',
+  'mood_entries',
+  'sleep_entries',
+  'medications',
+  'medication_logs',
+  'journal_entries',
+  'weight_entries',
+  'blood_pressure_entries',
+  'heart_rate_entries',
+  'exams',
+  'attachments',
+  'clinical_conditions',
+  'medical_history_events',
+  'clinical_allergies',
+  'family_history_entries',
+  'clinical_notes',
+]);
+
+const INTERNAL_EPHEMERAL_SETTINGS = new Set<string>([
+  'pending_attachment_deletions',
+]);
 
 interface AttachmentBlobBackup {
   mimeType: string;
@@ -71,7 +115,7 @@ export interface ImportBackupOptions {
 interface ValidatedBackupData {
   schemaVersion: number;
   exportedAt: string | null;
-  normalizedTables: Record<TableNameV2, Record<string, unknown>[]>;
+  normalizedTables: Record<TableNameV3, Record<string, unknown>[]>;
   validBlobs: Record<string, AttachmentBlobBackup>;
   attachmentMeta: Map<string, string>;
   backupHasPin: boolean;
@@ -164,7 +208,7 @@ async function validateAndNormalizeBackup(
   const version = parsed.schemaVersion;
   if (
     parsed.app !== 'Minha Saude' ||
-    (version !== 1 && version !== 2) ||
+    (version !== 1 && version !== 2 && version !== 3) ||
     !parsed.tables ||
     typeof parsed.tables !== 'object' ||
     Array.isArray(parsed.tables)
@@ -172,11 +216,20 @@ async function validateAndNormalizeBackup(
     throw new Error('Arquivo de backup inválido ou incompatível.');
   }
 
-  const expectedTables = version === 2 ? BACKUP_TABLES_V2 : BACKUP_TABLES_V1;
+  const expectedTables =
+    version === 3
+      ? BACKUP_TABLES_V3
+      : version === 2
+        ? BACKUP_TABLES_V2
+        : BACKUP_TABLES_V1;
   const normalizedTables = {} as Record<
-    TableNameV2,
+    TableNameV3,
     Record<string, unknown>[]
   >;
+
+  for (const table of BACKUP_TABLES_V3) {
+    normalizedTables[table] = [];
+  }
 
   for (const table of expectedTables) {
     const rows = parsed.tables[table];
@@ -212,11 +265,14 @@ async function validateAndNormalizeBackup(
     }
   }
 
+  const activeProfileFallback =
+    normalizedTables.profiles.find((p) => !p.deleted_at) ??
+    normalizedTables.profiles[0];
   const fallbackProfileId = String(
-    normalizedTables.profiles[0]?.id ?? DEFAULT_PROFILE_ID
+    activeProfileFallback?.id ?? DEFAULT_PROFILE_ID
   );
 
-  for (const domainTable of DOMAIN_TABLES) {
+  for (const domainTable of [...DOMAIN_TABLES, ...CLINICAL_TABLES]) {
     normalizedTables[domainTable] = normalizedTables[domainTable].map(
       (row) => ({
         ...row,
@@ -265,7 +321,7 @@ async function validateAndNormalizeBackup(
   }
 
   // Valida nomes de colunas contra o esquema instalado
-  for (const table of BACKUP_TABLES_V2) {
+  for (const table of BACKUP_TABLES_V3) {
     const columns = await db.query<{ name: string }>(
       `PRAGMA table_info(${table});`
     );
@@ -301,7 +357,7 @@ async function validateAndNormalizeBackup(
   );
 
   let totalRecords = 0;
-  for (const table of BACKUP_TABLES_V2) {
+  for (const table of BACKUP_TABLES_V3) {
     totalRecords += normalizedTables[table].length;
   }
 
@@ -326,13 +382,117 @@ export const backupService = {
   },
 
   async exportAllData(options?: { password?: string }): Promise<string> {
-    const tables = {} as Record<TableNameV2, Record<string, unknown>[]>;
+    const tables = {} as Record<TableNameV3, Record<string, unknown>[]>;
 
-    for (const table of BACKUP_TABLES_V2) {
-      tables[table] = await db.query<Record<string, unknown>>(
-        `SELECT * FROM ${table};`
+    const trimmedPassword = options?.password?.trim();
+    const isEncrypted = Boolean(trimmedPassword);
+
+    for (const table of BACKUP_TABLES_V3) {
+      const sql = SOFT_DELETABLE_TABLES.has(table)
+        ? `SELECT * FROM ${table} WHERE deleted_at IS NULL;`
+        : `SELECT * FROM ${table};`;
+      tables[table] = await db.query<Record<string, unknown>>(sql);
+    }
+
+    // Preserva integridade referencial após excluir registros com soft-delete:
+    // filtra filhos em cascata cujos pais foram excluídos e nulifica FKs opcionais
+    // que apontavam para registros soft-deleted (equivalente a ON DELETE SET NULL).
+    const activeProfileIds = new Set(tables.profiles.map((r) => String(r.id)));
+    tables.profile_modules = tables.profile_modules.filter((r) =>
+      activeProfileIds.has(String(r.profile_id))
+    );
+    tables.clinical_profiles = tables.clinical_profiles.filter((r) =>
+      activeProfileIds.has(String(r.profile_id))
+    );
+
+    for (const scopedTable of [
+      ...DOMAIN_TABLES,
+      'clinical_conditions',
+      'medical_history_events',
+      'clinical_allergies',
+      'family_history_entries',
+      'clinical_notes',
+    ] as const) {
+      tables[scopedTable] = tables[scopedTable].filter((r) =>
+        activeProfileIds.has(String(r.profile_id))
       );
     }
+
+    const activeDoctorIds = new Set(tables.doctors.map((r) => String(r.id)));
+    const activeLocationIds = new Set(tables.locations.map((r) => String(r.id)));
+    const activeAppointmentIds = new Set(
+      tables.appointments.map((r) => String(r.id))
+    );
+    const activeMoodIds = new Set(tables.mood_entries.map((r) => String(r.id)));
+    const activeMedIds = new Set(tables.medications.map((r) => String(r.id)));
+    const activeExamIds = new Set(tables.exams.map((r) => String(r.id)));
+    const activeJournalIds = new Set(
+      tables.journal_entries.map((r) => String(r.id))
+    );
+    const activeConditionIds = new Set(
+      tables.clinical_conditions.map((r) => String(r.id))
+    );
+
+    const keepIfActive = (val: unknown, validSet: Set<string>): unknown =>
+      typeof val === 'string' && validSet.has(val) ? val : null;
+
+    tables.appointments = tables.appointments.map((r) => ({
+      ...r,
+      doctor_id: keepIfActive(r.doctor_id, activeDoctorIds),
+      location_id: keepIfActive(r.location_id, activeLocationIds),
+      parent_appointment_id: keepIfActive(
+        r.parent_appointment_id,
+        activeAppointmentIds
+      ),
+    }));
+    tables.medications = tables.medications.map((r) => ({
+      ...r,
+      doctor_id: keepIfActive(r.doctor_id, activeDoctorIds),
+    }));
+    tables.medication_logs = tables.medication_logs.filter((r) =>
+      activeMedIds.has(String(r.medication_id))
+    );
+    tables.journal_entries = tables.journal_entries.map((r) => ({
+      ...r,
+      mood_entry_id: keepIfActive(r.mood_entry_id, activeMoodIds),
+    }));
+    tables.exams = tables.exams.map((r) => ({
+      ...r,
+      doctor_id: keepIfActive(r.doctor_id, activeDoctorIds),
+      location_id: keepIfActive(r.location_id, activeLocationIds),
+      appointment_id: keepIfActive(r.appointment_id, activeAppointmentIds),
+    }));
+    tables.clinical_conditions = tables.clinical_conditions.map((r) => ({
+      ...r,
+      doctor_id: keepIfActive(r.doctor_id, activeDoctorIds),
+    }));
+    tables.clinical_condition_history =
+      tables.clinical_condition_history.filter(
+        (r) =>
+          activeProfileIds.has(String(r.profile_id)) &&
+          activeConditionIds.has(String(r.condition_id))
+      );
+    tables.medical_history_events = tables.medical_history_events.map((r) => ({
+      ...r,
+      location_id: keepIfActive(r.location_id, activeLocationIds),
+      doctor_id: keepIfActive(r.doctor_id, activeDoctorIds),
+    }));
+    tables.clinical_notes = tables.clinical_notes.map((r) => ({
+      ...r,
+      doctor_id: keepIfActive(r.doctor_id, activeDoctorIds),
+      appointment_id: keepIfActive(r.appointment_id, activeAppointmentIds),
+      exam_id: keepIfActive(r.exam_id, activeExamIds),
+      journal_entry_id: keepIfActive(r.journal_entry_id, activeJournalIds),
+    }));
+
+    // Remove configurações internas efêmeras e nunca vaza hash/salt/estado de bloqueio
+    // do PIN em backups não criptografados
+    tables.app_settings = tables.app_settings.filter((row) => {
+      const key = String(row.key ?? '');
+      if (INTERNAL_EPHEMERAL_SETTINGS.has(key)) return false;
+      if (!isEncrypted && SECURITY_KEY_SET.has(key)) return false;
+      return true;
+    });
 
     const attachmentBlobs: Record<string, AttachmentBlobBackup> = {};
     const attachmentRows = tables.attachments ?? [];
@@ -355,14 +515,13 @@ export const backupService = {
 
     const payload: BackupPayload = {
       app: 'Minha Saude',
-      schemaVersion: 2,
+      schemaVersion: 3,
       exportedAt: new Date().toISOString(),
       tables,
       attachmentBlobs,
     };
 
     const json = JSON.stringify(payload, null, 2);
-    const trimmedPassword = options?.password?.trim();
     if (trimmedPassword) {
       return encryptBackupPayload(json, trimmedPassword);
     }
@@ -409,7 +568,7 @@ export const backupService = {
       ? normalizedTables.app_settings
       : [...backupNonSecuritySettings, ...currentSecurityRows];
 
-    const tablesToWrite: Record<TableNameV2, Record<string, unknown>[]> = {
+    const tablesToWrite: Record<TableNameV3, Record<string, unknown>[]> = {
       ...normalizedTables,
       app_settings: finalAppSettings,
     };
@@ -474,21 +633,21 @@ export const backupService = {
       }
 
       let recordsCount = 0;
-      await db.transaction(async () => {
+      await db.transaction(async (tx) => {
         // Adia validação de FKs até o COMMIT, protegendo autorreferências
         // (ex.: appointments.parent_appointment_id) sem desativar integridade.
-        await db.execInTransaction('PRAGMA defer_foreign_keys = ON;');
+        await tx.exec('PRAGMA defer_foreign_keys = ON;');
 
-        for (const table of [...BACKUP_TABLES_V2].reverse()) {
-          await db.run(`DELETE FROM ${table};`);
+        for (const table of [...BACKUP_TABLES_V3].reverse()) {
+          await tx.run(`DELETE FROM ${table};`);
         }
 
-        for (const table of BACKUP_TABLES_V2) {
+        for (const table of BACKUP_TABLES_V3) {
           for (const row of tablesToWrite[table]) {
             const columns = Object.keys(row);
             const placeholders = columns.map(() => '?').join(', ');
             const values = columns.map((column) => row[column]);
-            await db.run(
+            await tx.run(
               `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders});`,
               values
             );
@@ -528,14 +687,14 @@ export const backupService = {
       'SELECT file_path FROM attachments;'
     );
 
-    const reverseOrder = [...BACKUP_TABLES_V2].reverse();
-    await db.transaction(async () => {
+    const reverseOrder = [...BACKUP_TABLES_V3].reverse();
+    await db.transaction(async (tx) => {
       for (const table of reverseOrder) {
-        await db.run(`DELETE FROM ${table};`);
+        await tx.run(`DELETE FROM ${table};`);
       }
 
       const now = new Date().toISOString();
-      await db.run(
+      await tx.run(
         `INSERT OR IGNORE INTO profiles (
           id, name, relationship_label, avatar_accent, is_primary, created_at, updated_at, deleted_at
         ) VALUES (?, ?, ?, ?, 1, ?, ?, NULL);`,
@@ -543,7 +702,7 @@ export const backupService = {
       );
 
       // Recria o registro singleton obrigatório de preferências de notificação
-      await db.run(
+      await tx.run(
         `INSERT OR REPLACE INTO notification_preferences (
           id, mood_reminder_enabled, mood_reminder_time, sleep_reminder_enabled, sleep_reminder_time, updated_at
         ) VALUES (1, 0, '20:00', 0, '22:30', ?);`,
@@ -551,13 +710,14 @@ export const backupService = {
       );
     });
 
-    // Só remove os binários locais e cancela notificações após a transação confirmar
+    // Só remove os binários locais, cache temporário e cancela notificações após a transação confirmar
     for (const att of currentAttachments) {
       if (att.file_path) {
         await attachmentStorage.deleteFile(att.file_path);
       }
     }
 
+    await nativeFileService.cleanupExportCache();
     await notificationService.cancelAllScheduledNotifications();
   },
 };

@@ -29,10 +29,13 @@ describe('backupService helpers & migrations schema', () => {
     expect(sorted).toHaveLength(2);
   });
 
-  it('mantém migrações v1 e v2 válidas com perfil padrão e notification_preferences', () => {
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2]);
+  it('mantém migrações v1, v2 e v3 válidas com perfil padrão, notification_preferences e ficha clínica', () => {
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3]);
     const allSql = MIGRATIONS.flatMap((m) => m.statements).join('\n');
     expect(allSql).toContain('CREATE TABLE IF NOT EXISTS notification_preferences');
+    expect(allSql).toContain('CREATE TABLE IF NOT EXISTS clinical_profiles');
+    expect(allSql).toContain('CREATE TABLE IF NOT EXISTS clinical_conditions');
+    expect(allSql).toContain('CREATE TABLE IF NOT EXISTS clinical_allergies');
     expect(allSql).toContain(DEFAULT_PROFILE_ID);
   });
 });

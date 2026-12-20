@@ -11,6 +11,9 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
+import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
+import { useProfile } from '../profile/ProfileProvider';
 import { moodRepository } from './repository';
 import { getMoodMeta, getThoughtLabel, type MoodEntry } from './types';
 
@@ -21,6 +24,8 @@ function average(values: number[]): string {
 }
 
 export function MoodPage() {
+  const { activeProfileId } = useProfile();
+  const { nowMs, refreshNow } = useCurrentTimestamp();
   const [entries, setEntries] = useState<MoodEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [periodDays, setPeriodDays] = useState<'7' | '30' | 'all'>('30');
@@ -30,16 +35,15 @@ export function MoodPage() {
   const loadEntries = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await moodRepository.listEntries();
+      const list = await moodRepository.listEntries(undefined, activeProfileId);
       setEntries(list);
+      refreshNow();
     } catch (error) {
       console.error('Erro ao carregar registros de humor:', error);
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  const [nowMs] = useState(() => Date.now());
+  }, [activeProfileId, refreshNow]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadEntries());
@@ -94,9 +98,12 @@ export function MoodPage() {
     <div className="space-y-6 px-5 pt-4 pb-24">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
-            Bem-estar emocional
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
+              Bem-estar emocional
+            </p>
+            <ActiveProfileBadge />
+          </div>
           <h1 className="font-display text-2xl text-on-surface">
             Humor
           </h1>

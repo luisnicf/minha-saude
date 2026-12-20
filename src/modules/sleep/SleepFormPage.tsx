@@ -39,6 +39,7 @@ export function SleepFormPage() {
   const [notes, setNotes] = useState<string>('');
 
   const [loading, setLoading] = useState<boolean>(isEditing);
+  const [notFound, setNotFound] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -48,6 +49,7 @@ export function SleepFormPage() {
     try {
       const existing = await sleepRepository.getById(id);
       if (!existing) {
+        setNotFound(true);
         setErrorMessage('Registro de sono não encontrado.');
         return;
       }
@@ -154,6 +156,22 @@ export function SleepFormPage() {
 
       {loading ? (
         <div className="h-56 animate-pulse rounded-xl bg-surface-container-low" />
+      ) : notFound ? (
+        <div className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
+          <p className="text-sm font-semibold text-on-surface">
+            Registro indisponível para edição
+          </p>
+          <p className="mt-1 text-xs text-on-surface-variant">
+            Este registro de sono pode ter sido excluído ou não existe neste perfil.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/sono', { replace: true })}
+            className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-full bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground"
+          >
+            Voltar para sono
+          </button>
+        </div>
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
           <section className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft">

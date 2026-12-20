@@ -81,6 +81,15 @@ async function saveWebDbBytes(bytes: Uint8Array): Promise<void> {
   });
 }
 
+export interface TransactionClient {
+  query: <T = Record<string, unknown>>(
+    sql: string,
+    params?: unknown[]
+  ) => Promise<T[]>;
+  run: (sql: string, params?: unknown[]) => Promise<void>;
+  exec: (sql: string) => Promise<void>;
+}
+
 class DatabaseService {
   private nativeSqlite: SQLiteConnection | null = null;
   private nativeDb: SQLiteDBConnection | null = null;
@@ -200,15 +209,27 @@ class DatabaseService {
     }
   }
 
-  private async runInExclusiveTransaction(work: () => Promise<void>): Promise<void> {
+  private async runInExclusiveTransaction(
+    work: (tx: TransactionClient) => Promise<void>
+  ): Promise<void> {
     const runTask = async () => {
       if (this.transactionActive) {
         throw new Error('Transações aninhadas não são suportadas.');
       }
 
       await this.beginTransactionInternal();
+      const tx: TransactionClient = {
+        query: <T = Record<string, unknown>>(
+          sql: string,
+          params: unknown[] = []
+        ) => this.queryRaw<T>(sql, params),
+        run: (sql: string, params: unknown[] = []) =>
+          this.runRaw(sql, params, false),
+        exec: (sql: string) => this.executeRaw(sql, false),
+      };
+
       try {
-        await work();
+        await work(tx);
         await this.commitTransactionInternal();
         await this.persistWebStore();
       } catch (error) {
@@ -301,13 +322,18 @@ class DatabaseService {
 
   public async run(sql: string, params: unknown[] = []): Promise<void> {
     await this.initialize();
-    await this.runRaw(sql, params, !this.transactionActive);
-    if (!this.transactionActive) {
+    const runTask = async () => {
+      await this.runRaw(sql, params, true);
       await this.persistWebStore();
-    }
+    };
+    const nextInQueue = this.transactionQueue.then(runTask, runTask);
+    this.transactionQueue = nextInQueue.catch(() => undefined);
+    return nextInQueue;
   }
 
-  public async transaction(work: () => Promise<void>): Promise<void> {
+  public async transaction(
+    work: (tx: TransactionClient) => Promise<void>
+  ): Promise<void> {
     await this.initialize();
     return this.runInExclusiveTransaction(work);
   }

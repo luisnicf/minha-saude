@@ -10,6 +10,9 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
+import { useProfile } from '../profile/ProfileProvider';
 import { sleepRepository } from './repository';
 import { formatDuration, type SleepEntry } from './types';
 import { moodRepository } from '../mood/repository';
@@ -28,6 +31,8 @@ function averageQuality(items: SleepEntry[]): string {
 }
 
 export function SleepPage() {
+  const { activeProfileId } = useProfile();
+  const { nowMs, refreshNow } = useCurrentTimestamp();
   const [entries, setEntries] = useState<SleepEntry[]>([]);
   const [moodEntries, setMoodEntries] = useState<MoodEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,19 +44,18 @@ export function SleepPage() {
     setLoading(true);
     try {
       const [sleeps, moods] = await Promise.all([
-        sleepRepository.listEntries(),
-        moodRepository.listEntries(),
+        sleepRepository.listEntries(undefined, activeProfileId),
+        moodRepository.listEntries(undefined, activeProfileId),
       ]);
       setEntries(sleeps);
       setMoodEntries(moods);
+      refreshNow();
     } catch (error) {
       console.error('Erro ao carregar registros de sono:', error);
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  const [nowMs] = useState(() => Date.now());
+  }, [activeProfileId, refreshNow]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadData());
@@ -119,9 +123,12 @@ export function SleepPage() {
     <div className="space-y-6 px-5 pt-4 pb-24">
       <header className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
-            Descanso e recuperação
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
+              Descanso e recuperação
+            </p>
+            <ActiveProfileBadge />
+          </div>
           <h1 className="font-display text-2xl text-on-surface">
             Sono
           </h1>
