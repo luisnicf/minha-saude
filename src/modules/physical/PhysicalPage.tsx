@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
   Activity,
+  Edit3,
   Heart,
   Plus,
   Scale,
@@ -23,12 +24,29 @@ function formatDecimalPt(val: number): string {
   return String(val).replace('.', ',');
 }
 
+interface DeleteTarget {
+  type: PhysicalMetricType;
+  id: string;
+  label: string;
+}
+
 export function PhysicalPage() {
-  const [tab, setTab] = useState<PhysicalMetricType>('peso');
+  const [searchParams] = useSearchParams();
+  const initialParam = searchParams.get('tipo');
+  const initialTab: PhysicalMetricType =
+    initialParam === 'pressao' || initialParam === 'frequencia'
+      ? initialParam
+      : 'peso';
+
+  const [tab, setTab] = useState<PhysicalMetricType>(initialTab);
   const [weights, setWeights] = useState<WeightEntry[]>([]);
-  const [bloodPressures, setBloodPressures] = useState<BloodPressureEntry[]>([]);
+  const [bloodPressures, setBloodPressures] = useState<BloodPressureEntry[]>(
+    []
+  );
   const [heartRates, setHeartRates] = useState<HeartRateEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -49,33 +67,26 @@ export function PhysicalPage() {
   }, []);
 
   useEffect(() => {
-    void loadAll();
+    void Promise.resolve().then(() => loadAll());
   }, [loadAll]);
 
-  async function handleDeleteWeight(id: string) {
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await physicalRepository.deleteWeight(id);
+      if (deleteTarget.type === 'peso') {
+        await physicalRepository.deleteWeight(deleteTarget.id);
+      } else if (deleteTarget.type === 'pressao') {
+        await physicalRepository.deleteBloodPressure(deleteTarget.id);
+      } else {
+        await physicalRepository.deleteHeartRate(deleteTarget.id);
+      }
+      setDeleteTarget(null);
       await loadAll();
     } catch (error) {
-      console.error('Erro ao remover peso:', error);
-    }
-  }
-
-  async function handleDeleteBp(id: string) {
-    try {
-      await physicalRepository.deleteBloodPressure(id);
-      await loadAll();
-    } catch (error) {
-      console.error('Erro ao remover pressão arterial:', error);
-    }
-  }
-
-  async function handleDeleteHr(id: string) {
-    try {
-      await physicalRepository.deleteHeartRate(id);
-      await loadAll();
-    } catch (error) {
-      console.error('Erro ao remover frequência cardíaca:', error);
+      console.error('Erro ao remover registro físico:', error);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -92,7 +103,12 @@ export function PhysicalPage() {
     const range = max - min;
     return slice.map((item) => {
       const pct =
-        range === 0 ? 60 : Math.min(100, Math.max(20, ((item.weight_kg - min) / range) * 80 + 20));
+        range === 0
+          ? 60
+          : Math.min(
+              100,
+              Math.max(20, ((item.weight_kg - min) / range) * 80 + 20)
+            );
       return { item, pct };
     });
   }, [weights]);
@@ -119,23 +135,32 @@ export function PhysicalPage() {
       </header>
 
       {/* Resumo dos últimos registros */}
-      <section aria-label="Últimos registros físicos" className="grid grid-cols-3 gap-2.5">
+      <section
+        aria-label="Últimos registros físicos"
+        className="grid grid-cols-3 gap-2.5"
+      >
         <div className="rounded-xl bg-surface-container-low p-3 shadow-soft">
-          <p className="text-[11px] font-semibold text-on-surface-variant">Peso</p>
+          <p className="text-[11px] font-semibold text-on-surface-variant">
+            Peso
+          </p>
           <p className="mt-1 font-display text-base text-on-surface font-tabular">
             {latestWeight ? `${formatDecimalPt(latestWeight.weight_kg)} kg` : '—'}
           </p>
         </div>
 
         <div className="rounded-xl bg-surface-container-low p-3 shadow-soft">
-          <p className="text-[11px] font-semibold text-on-surface-variant">Pressão</p>
+          <p className="text-[11px] font-semibold text-on-surface-variant">
+            Pressão
+          </p>
           <p className="mt-1 font-display text-base text-on-surface font-tabular">
             {latestBp ? `${latestBp.systolic}×${latestBp.diastolic}` : '—'}
           </p>
         </div>
 
         <div className="rounded-xl bg-surface-container-low p-3 shadow-soft">
-          <p className="text-[11px] font-semibold text-on-surface-variant">Freq. card.</p>
+          <p className="text-[11px] font-semibold text-on-surface-variant">
+            Freq. card.
+          </p>
           <p className="mt-1 font-display text-base text-on-surface font-tabular">
             {latestHr ? `${latestHr.bpm} bpm` : '—'}
           </p>
@@ -143,7 +168,11 @@ export function PhysicalPage() {
       </section>
 
       {/* Seletor de métrica */}
-      <div role="tablist" aria-label="Tipo de medida" className="flex gap-2 overflow-x-auto pb-1">
+      <div
+        role="tablist"
+        aria-label="Tipo de medida"
+        className="flex gap-2 overflow-x-auto pb-1"
+      >
         {(
           [
             { id: 'peso', label: 'Peso e medidas', icon: Scale },
@@ -185,9 +214,12 @@ export function PhysicalPage() {
               <h2 className="text-sm font-semibold text-on-surface">
                 Evolução recente (kg)
               </h2>
-              <div className="mt-4 grid grid-cols-7 gap-2 items-end h-24">
+              <div className="mt-4 grid h-24 grid-cols-7 items-end gap-2">
                 {weightChartPoints.map(({ item, pct }) => (
-                  <div key={item.id} className="flex flex-col items-center gap-1 h-full justify-end">
+                  <div
+                    key={item.id}
+                    className="flex h-full flex-col items-center justify-end gap-1"
+                  >
                     <span className="text-[10px] font-tabular text-on-surface-variant">
                       {formatDecimalPt(item.weight_kg)}
                     </span>
@@ -212,32 +244,103 @@ export function PhysicalPage() {
             </section>
           ) : (
             <ul className="space-y-2.5">
-              {weights.map((w) => (
-                <li
-                  key={w.id}
-                  className="flex items-center justify-between gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
-                >
-                  <div>
-                    <p className="font-display text-lg text-on-surface font-tabular">
-                      {formatDecimalPt(w.weight_kg)} kg
-                    </p>
-                    <p className="text-xs text-on-surface-variant font-tabular">
-                      {format(parseISO(w.recorded_at), "dd/MM/yyyy 'às' HH:mm", {
-                        locale: ptBR,
-                      })}
-                      {w.waist_cm ? ` • Cintura ${formatDecimalPt(w.waist_cm)} cm` : ''}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteWeight(w.id)}
-                    aria-label="Excluir registro de peso"
-                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant hover:bg-tint-coral hover:text-coral"
+              {weights.map((w) => {
+                const extraChips: string[] = [];
+                if (w.waist_cm !== null && w.waist_cm !== undefined) {
+                  extraChips.push(`Cintura ${formatDecimalPt(w.waist_cm)} cm`);
+                }
+                if (
+                  w.measurementsParsed.hip_cm !== null &&
+                  w.measurementsParsed.hip_cm !== undefined
+                ) {
+                  extraChips.push(
+                    `Quadril ${formatDecimalPt(w.measurementsParsed.hip_cm)} cm`
+                  );
+                }
+                if (
+                  w.measurementsParsed.chest_cm !== null &&
+                  w.measurementsParsed.chest_cm !== undefined
+                ) {
+                  extraChips.push(
+                    `Tórax/busto ${formatDecimalPt(w.measurementsParsed.chest_cm)} cm`
+                  );
+                }
+                if (
+                  w.measurementsParsed.arm_cm !== null &&
+                  w.measurementsParsed.arm_cm !== undefined
+                ) {
+                  extraChips.push(
+                    `Braço ${formatDecimalPt(w.measurementsParsed.arm_cm)} cm`
+                  );
+                }
+
+                return (
+                  <li
+                    key={w.id}
+                    className="rounded-xl bg-surface-container-low p-4 shadow-soft"
                   >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-display text-lg text-on-surface font-tabular">
+                          {formatDecimalPt(w.weight_kg)} kg
+                        </p>
+                        <p className="text-xs text-on-surface-variant font-tabular">
+                          {format(
+                            parseISO(w.recorded_at),
+                            "dd/MM/yyyy 'às' HH:mm",
+                            {
+                              locale: ptBR,
+                            }
+                          )}
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Link
+                          to={`/saude-fisica/${w.id}/editar?tipo=peso`}
+                          aria-label="Editar registro de peso"
+                          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                        >
+                          <Edit3 className="h-4 w-4" aria-hidden="true" />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteTarget({
+                              type: 'peso',
+                              id: w.id,
+                              label: `peso de ${formatDecimalPt(w.weight_kg)} kg`,
+                            })
+                          }
+                          aria-label="Excluir registro de peso"
+                          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-tint-coral hover:text-coral"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {extraChips.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {extraChips.map((chip) => (
+                          <span
+                            key={chip}
+                            className="rounded-full bg-surface-container px-2.5 py-0.5 text-[11px] font-medium text-on-surface-variant font-tabular"
+                          >
+                            {chip}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {w.notes && (
+                      <p className="mt-2 text-xs leading-relaxed text-on-surface-variant">
+                        {w.notes}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -255,31 +358,61 @@ export function PhysicalPage() {
               return (
                 <li
                   key={bp.id}
-                  className="flex items-center justify-between gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
+                  className="rounded-xl bg-surface-container-low p-4 shadow-soft"
                 >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="font-display text-lg text-on-surface font-tabular">
-                        {bp.systolic}/{bp.diastolic} mmHg
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="font-display text-lg text-on-surface font-tabular">
+                          {bp.systolic}/{bp.diastolic} mmHg
+                        </p>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${ref.badgeClass}`}
+                        >
+                          {ref.label}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-on-surface-variant font-tabular">
+                        {format(
+                          parseISO(bp.recorded_at),
+                          "dd/MM/yyyy 'às' HH:mm",
+                          {
+                            locale: ptBR,
+                          }
+                        )}
                       </p>
-                      <span className="rounded-full bg-surface-container px-2.5 py-0.5 text-[11px] font-semibold text-on-surface-variant">
-                        {ref.label}
-                      </span>
                     </div>
-                    <p className="mt-0.5 text-xs text-on-surface-variant font-tabular">
-                      {format(parseISO(bp.recorded_at), "dd/MM/yyyy 'às' HH:mm", {
-                        locale: ptBR,
-                      })}
-                    </p>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <Link
+                        to={`/saude-fisica/${bp.id}/editar?tipo=pressao`}
+                        aria-label="Editar registro de pressão arterial"
+                        className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                      >
+                        <Edit3 className="h-4 w-4" aria-hidden="true" />
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteTarget({
+                            type: 'pressao',
+                            id: bp.id,
+                            label: `pressão arterial ${bp.systolic}/${bp.diastolic} mmHg`,
+                          })
+                        }
+                        aria-label="Excluir registro de pressão arterial"
+                        className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-tint-coral hover:text-coral"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteBp(bp.id)}
-                    aria-label="Excluir registro de pressão arterial"
-                    className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant hover:bg-tint-coral hover:text-coral"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
+
+                  {bp.notes && (
+                    <p className="mt-2 text-xs leading-relaxed text-on-surface-variant">
+                      {bp.notes}
+                    </p>
+                  )}
                 </li>
               );
             })}
@@ -298,31 +431,61 @@ export function PhysicalPage() {
             return (
               <li
                 key={hr.id}
-                className="flex items-center justify-between gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
+                className="rounded-xl bg-surface-container-low p-4 shadow-soft"
               >
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-display text-lg text-on-surface font-tabular">
-                      {hr.bpm} bpm
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-display text-lg text-on-surface font-tabular">
+                        {hr.bpm} bpm
+                      </p>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${ref.badgeClass}`}
+                      >
+                        {ref.label}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-xs text-on-surface-variant font-tabular">
+                      {format(
+                        parseISO(hr.recorded_at),
+                        "dd/MM/yyyy 'às' HH:mm",
+                        {
+                          locale: ptBR,
+                        }
+                      )}
                     </p>
-                    <span className="rounded-full bg-surface-container px-2.5 py-0.5 text-[11px] font-semibold text-on-surface-variant">
-                      {ref.label}
-                    </span>
                   </div>
-                  <p className="mt-0.5 text-xs text-on-surface-variant font-tabular">
-                    {format(parseISO(hr.recorded_at), "dd/MM/yyyy 'às' HH:mm", {
-                      locale: ptBR,
-                    })}
-                  </p>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Link
+                      to={`/saude-fisica/${hr.id}/editar?tipo=frequencia`}
+                      aria-label="Editar registro de frequência cardíaca"
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                    >
+                      <Edit3 className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDeleteTarget({
+                          type: 'frequencia',
+                          id: hr.id,
+                          label: `frequência cardíaca ${hr.bpm} bpm`,
+                        })
+                      }
+                      aria-label="Excluir registro de frequência cardíaca"
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant transition-colors hover:bg-tint-coral hover:text-coral"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleDeleteHr(hr.id)}
-                  aria-label="Excluir registro de frequência cardíaca"
-                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-on-surface-variant hover:bg-tint-coral hover:text-coral"
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                </button>
+
+                {hr.notes && (
+                  <p className="mt-2 text-xs leading-relaxed text-on-surface-variant">
+                    {hr.notes}
+                  </p>
+                )}
               </li>
             );
           })}
@@ -330,8 +493,49 @@ export function PhysicalPage() {
       )}
 
       <p className="rounded-xl bg-surface-container-low p-3.5 text-xs leading-relaxed text-on-surface-variant shadow-soft">
-        As faixas exibidas servem apenas como referência informativa geral para você levar à sua equipe de saúde, sem substituir avaliação profissional.
+        As faixas exibidas servem apenas como referência informativa geral para
+        você levar à sua equipe de saúde, sem substituir avaliação profissional.
       </p>
+
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-physical-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+            <h2
+              id="delete-physical-title"
+              className="font-display text-lg text-on-surface"
+            >
+              Remover registro físico?
+            </h2>
+            <p className="mt-1.5 text-sm text-on-surface-variant">
+              O registro de {deleteTarget.label} será removido da sua lista
+              ativa.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="min-h-[44px] rounded-full bg-surface-container px-4 py-2 text-sm font-semibold text-on-surface"
+              >
+                Manter
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[44px] rounded-full bg-coral px-4 py-2 text-sm font-semibold text-coral-foreground disabled:opacity-60"
+              >
+                {deleting ? 'Removendo...' : 'Remover'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

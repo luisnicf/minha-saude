@@ -33,6 +33,11 @@ jobs:
       - name: Instalar dependências
         run: npm install
 
+      - name: Validar lint e testes
+        run: |
+          npm run lint
+          npm run test
+
       - name: Compilar aplicação Web
         run: npm run build
 

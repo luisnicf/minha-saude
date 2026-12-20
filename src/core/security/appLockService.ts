@@ -1,16 +1,52 @@
 import { Capacitor } from '@capacitor/core';
+import {
+  BiometricAuthError,
+  BiometryType,
+  NativeBiometric,
+} from '@capgo/capacitor-native-biometric';
 import { db } from '../database/connection';
 import { nowIso } from '../../shared/utils/id';
+
+export const SECURITY_SETTING_KEYS = [
+  'security_pin_hash',
+  'security_pin_salt',
+  'security_biometric_enabled',
+  'security_auto_lock_seconds',
+  'security_pin_failed_attempts',
+  'security_pin_locked_until',
+] as const;
 
 const PIN_HASH_KEY = 'security_pin_hash';
 const PIN_SALT_KEY = 'security_pin_salt';
 const BIOMETRIC_ENABLED_KEY = 'security_biometric_enabled';
 const AUTO_LOCK_SECONDS_KEY = 'security_auto_lock_seconds';
+const FAILED_ATTEMPTS_KEY = 'security_pin_failed_attempts';
+const LOCKED_UNTIL_KEY = 'security_pin_locked_until';
+
+const PBKDF2_ITERATIONS = 100_000;
+const PBKDF2_PREFIX = 'pbkdf2$';
 
 export interface AppLockSettings {
   hasPin: boolean;
   biometricEnabled: boolean;
   autoLockSeconds: number;
+}
+
+export interface BiometricAvailability {
+  available: boolean;
+  biometryType: BiometryType;
+  reason: string | null;
+}
+
+export interface BiometricAuthResult {
+  success: boolean;
+  message?: string;
+}
+
+export interface PinVerifyResult {
+  ok: boolean;
+  lockoutSeconds?: number;
+  remainingAttempts?: number;
 }
 
 async function getSetting(key: string): Promise<string | null> {
@@ -46,14 +82,28 @@ function generateSalt(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function hashPin(pin: string, salt: string): Promise<string> {
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function legacyHashPin(pin: string, salt: string): Promise<string> {
   const payload = `${salt}:${pin}`;
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     const encoder = new TextEncoder();
-    const digest = await crypto.subtle.digest('SHA-256', encoder.encode(payload));
-    return Array.from(new Uint8Array(digest), (b) =>
-      b.toString(16).padStart(2, '0')
-    ).join('');
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      encoder.encode(payload)
+    );
+    return bytesToHex(new Uint8Array(digest));
   }
 
   let h1 = 0x811c9dc5;
@@ -64,8 +114,71 @@ async function hashPin(pin: string, salt: string): Promise<string> {
   return (h1 >>> 0).toString(16).padStart(8, '0');
 }
 
+export async function derivePbkdf2Hash(
+  pin: string,
+  salt: string,
+  iterations = PBKDF2_ITERATIONS
+): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoder = new TextEncoder();
+    const baseKey = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(pin),
+      { name: 'PBKDF2' },
+      false,
+      ['deriveBits']
+    );
+    const derivedBits = await crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: encoder.encode(salt),
+        iterations,
+        hash: 'SHA-256',
+      },
+      baseKey,
+      256
+    );
+    return `${PBKDF2_PREFIX}${iterations}$${bytesToHex(new Uint8Array(derivedBits))}`;
+  }
+
+  return legacyHashPin(pin, salt);
+}
+
+export function computeLockoutDurationSeconds(failedAttempts: number): number {
+  if (failedAttempts < 5) return 0;
+  if (failedAttempts < 8) return 30;
+  if (failedAttempts < 10) return 60;
+  return 300;
+}
+
 export function isValidSixDigitPin(pin: string): boolean {
   return /^\d{6}$/.test(pin);
+}
+
+function mapAvailabilityError(errorCode?: BiometricAuthError): string {
+  switch (errorCode) {
+    case BiometricAuthError.BIOMETRICS_NOT_ENROLLED:
+      return 'Nenhuma biometria cadastrada neste aparelho. Cadastre uma digital ou rosto nas configurações do sistema.';
+    case BiometricAuthError.BIOMETRICS_UNAVAILABLE:
+      return 'Este aparelho não possui sensor biométrico disponível.';
+    case BiometricAuthError.PASSCODE_NOT_SET:
+      return 'Configure um bloqueio de tela no sistema para habilitar a biometria.';
+    case BiometricAuthError.USER_LOCKOUT:
+    case BiometricAuthError.USER_TEMPORARY_LOCKOUT:
+      return 'Biometria temporariamente bloqueada pelo sistema. Use seu PIN de 6 dígitos.';
+    default:
+      return 'Autenticação biométrica indisponível neste dispositivo.';
+  }
+}
+
+function extractErrorCode(error: unknown): number | null {
+  if (!error || typeof error !== 'object') return null;
+  const candidate = (error as { code?: unknown }).code;
+  if (typeof candidate === 'number') return candidate;
+  if (typeof candidate === 'string' && /^\d+$/.test(candidate)) {
+    return Number(candidate);
+  }
+  return null;
 }
 
 export const appLockService = {
@@ -87,78 +200,242 @@ export const appLockService = {
     };
   },
 
-  async setPin(pin: string): Promise<void> {
-    if (!isValidSixDigitPin(pin)) {
-      throw new Error('O PIN deve conter exatamente 6 dígitos numéricos.');
-    }
-    const salt = generateSalt();
-    const digest = await hashPin(pin, salt);
+  async getRemainingLockoutSeconds(): Promise<number> {
+    const lockedUntilRaw = await getSetting(LOCKED_UNTIL_KEY);
+    if (!lockedUntilRaw) return 0;
+    const lockedUntilMs = Number(lockedUntilRaw);
+    if (!Number.isFinite(lockedUntilMs)) return 0;
+    const remainingMs = lockedUntilMs - Date.now();
+    return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+  },
+
+  async resetFailedAttempts(): Promise<void> {
     await Promise.all([
-      setSetting(PIN_SALT_KEY, salt),
-      setSetting(PIN_HASH_KEY, digest),
+      deleteSetting(FAILED_ATTEMPTS_KEY),
+      deleteSetting(LOCKED_UNTIL_KEY),
     ]);
   },
 
-  async verifyPin(pin: string): Promise<boolean> {
-    if (!isValidSixDigitPin(pin)) return false;
+  async setPin(pin: string, currentPin?: string): Promise<void> {
+    if (!isValidSixDigitPin(pin)) {
+      throw new Error('O PIN deve conter exatamente 6 dígitos numéricos.');
+    }
+
+    const existingHash = await getSetting(PIN_HASH_KEY);
+    if (existingHash) {
+      if (!currentPin) {
+        throw new Error('Informe o PIN atual para definir um novo PIN.');
+      }
+      const check = await this.verifyPinDetailed(currentPin);
+      if (!check.ok) {
+        if (check.lockoutSeconds) {
+          throw new Error(
+            `Muitas tentativas incorretas. Aguarde ${check.lockoutSeconds}s para tentar novamente.`
+          );
+        }
+        throw new Error('O PIN atual informado está incorreto.');
+      }
+    }
+
+    const salt = generateSalt();
+    const digest = await derivePbkdf2Hash(pin, salt);
+    await Promise.all([
+      setSetting(PIN_SALT_KEY, salt),
+      setSetting(PIN_HASH_KEY, digest),
+      this.resetFailedAttempts(),
+    ]);
+  },
+
+  async verifyPinDetailed(pin: string): Promise<PinVerifyResult> {
+    const remainingLockout = await this.getRemainingLockoutSeconds();
+    if (remainingLockout > 0) {
+      return { ok: false, lockoutSeconds: remainingLockout };
+    }
+
+    if (!isValidSixDigitPin(pin)) {
+      return { ok: false };
+    }
+
     const [storedHash, storedSalt] = await Promise.all([
       getSetting(PIN_HASH_KEY),
       getSetting(PIN_SALT_KEY),
     ]);
-    if (!storedHash || !storedSalt) return false;
-    const candidate = await hashPin(pin, storedSalt);
-    return candidate === storedHash;
+    if (!storedHash || !storedSalt) {
+      return { ok: false };
+    }
+
+    let matched = false;
+    let shouldUpgradeToPbkdf2 = false;
+
+    if (storedHash.startsWith(PBKDF2_PREFIX)) {
+      const parts = storedHash.split('$');
+      const iterations = Number(parts[1]) || PBKDF2_ITERATIONS;
+      const candidate = await derivePbkdf2Hash(pin, storedSalt, iterations);
+      matched = constantTimeEquals(candidate, storedHash);
+    } else {
+      const candidate = await legacyHashPin(pin, storedSalt);
+      matched = constantTimeEquals(candidate, storedHash);
+      shouldUpgradeToPbkdf2 = matched;
+    }
+
+    if (matched) {
+      if (shouldUpgradeToPbkdf2) {
+        const upgraded = await derivePbkdf2Hash(pin, storedSalt);
+        await setSetting(PIN_HASH_KEY, upgraded);
+      }
+      await this.resetFailedAttempts();
+      return { ok: true };
+    }
+
+    const prevRaw = await getSetting(FAILED_ATTEMPTS_KEY);
+    const nextFailed = (Number(prevRaw) || 0) + 1;
+    await setSetting(FAILED_ATTEMPTS_KEY, String(nextFailed));
+
+    const lockoutDuration = computeLockoutDurationSeconds(nextFailed);
+    if (lockoutDuration > 0) {
+      await setSetting(
+        LOCKED_UNTIL_KEY,
+        String(Date.now() + lockoutDuration * 1000)
+      );
+      return { ok: false, lockoutSeconds: lockoutDuration };
+    }
+
+    return {
+      ok: false,
+      remainingAttempts: Math.max(0, 5 - nextFailed),
+    };
   },
 
-  async clearPin(): Promise<void> {
+  async verifyPin(pin: string): Promise<boolean> {
+    const res = await this.verifyPinDetailed(pin);
+    return res.ok;
+  },
+
+  async clearPin(currentPin?: string): Promise<void> {
+    const existingHash = await getSetting(PIN_HASH_KEY);
+    if (existingHash) {
+      if (!currentPin) {
+        throw new Error('Informe o PIN atual para desativar o bloqueio.');
+      }
+      const check = await this.verifyPinDetailed(currentPin);
+      if (!check.ok) {
+        if (check.lockoutSeconds) {
+          throw new Error(
+            `Muitas tentativas incorretas. Aguarde ${check.lockoutSeconds}s para tentar novamente.`
+          );
+        }
+        throw new Error('O PIN atual informado está incorreto.');
+      }
+    }
+
     await Promise.all([
       deleteSetting(PIN_HASH_KEY),
       deleteSetting(PIN_SALT_KEY),
       setSetting(BIOMETRIC_ENABLED_KEY, '0'),
+      this.resetFailedAttempts(),
     ]);
   },
 
   async setBiometricEnabled(enabled: boolean): Promise<void> {
+    if (enabled) {
+      const availability = await this.checkBiometricAvailability();
+      if (!availability.available) {
+        throw new Error(
+          availability.reason ?? 'Biometria não disponível neste dispositivo.'
+        );
+      }
+    }
     await setSetting(BIOMETRIC_ENABLED_KEY, enabled ? '1' : '0');
   },
 
   async setAutoLockSeconds(seconds: number): Promise<void> {
-    const safe = Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : 0;
+    const safe =
+      Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : 0;
     await setSetting(AUTO_LOCK_SECONDS_KEY, String(safe));
   },
 
-  isBiometricPlatformSupported(): boolean {
-    if (Capacitor.isNativePlatform()) return true;
-    return (
-      typeof window !== 'undefined' &&
-      typeof PublicKeyCredential !== 'undefined' &&
-      typeof navigator !== 'undefined' &&
-      Boolean(navigator.credentials)
-    );
-  },
-
-  async authenticateBiometric(): Promise<boolean> {
-    if (!this.isBiometricPlatformSupported()) return false;
-
-    if (Capacitor.isNativePlatform()) {
-      // Sem plugin nativo adicional declarado no projeto, o fluxo nativo
-      // retorna falso para permitir o desbloqueio por PIN sem quebrar o app.
-      return false;
+  async checkBiometricAvailability(): Promise<BiometricAvailability> {
+    if (!Capacitor.isNativePlatform()) {
+      return {
+        available: false,
+        biometryType: BiometryType.NONE,
+        reason:
+          'Desbloqueio biométrico nativo disponível apenas no aplicativo Android.',
+      };
     }
 
     try {
-      const challenge = new Uint8Array(32);
-      crypto.getRandomValues(challenge);
-      const assertion = await navigator.credentials.get({
-        publicKey: {
-          challenge,
-          timeout: 30000,
-          userVerification: 'required',
-        },
+      const res = await NativeBiometric.isAvailable({ useFallback: false });
+      if (res.isAvailable) {
+        return {
+          available: true,
+          biometryType: res.biometryType,
+          reason: null,
+        };
+      }
+      return {
+        available: false,
+        biometryType: res.biometryType ?? BiometryType.NONE,
+        reason: mapAvailabilityError(res.errorCode),
+      };
+    } catch (error) {
+      console.error('Erro ao verificar disponibilidade de biometria:', error);
+      return {
+        available: false,
+        biometryType: BiometryType.NONE,
+        reason: 'Não foi possível verificar a biometria neste aparelho.',
+      };
+    }
+  },
+
+  async authenticateBiometric(): Promise<BiometricAuthResult> {
+    const availability = await this.checkBiometricAvailability();
+    if (!availability.available) {
+      return {
+        success: false,
+        message:
+          availability.reason ??
+          'Biometria indisponível neste momento. Use o PIN de 6 dígitos.',
+      };
+    }
+
+    try {
+      await NativeBiometric.verifyIdentity({
+        title: 'Desbloquear Minha Saúde',
+        subtitle: 'Confirme sua identidade',
+        description: 'Use sua biometria para acessar seus registros locais.',
+        negativeButtonText: 'Usar PIN',
+        maxAttempts: 3,
       });
-      return Boolean(assertion);
-    } catch {
-      return false;
+      await this.resetFailedAttempts();
+      return { success: true };
+    } catch (error) {
+      const code = extractErrorCode(error);
+      if (
+        code === BiometricAuthError.USER_CANCEL ||
+        code === BiometricAuthError.USER_FALLBACK ||
+        code === BiometricAuthError.SYSTEM_CANCEL
+      ) {
+        return {
+          success: false,
+          message: 'Autenticação cancelada. Use seu PIN de 6 dígitos.',
+        };
+      }
+      if (
+        code === BiometricAuthError.USER_LOCKOUT ||
+        code === BiometricAuthError.USER_TEMPORARY_LOCKOUT
+      ) {
+        return {
+          success: false,
+          message:
+            'Biometria bloqueada temporariamente pelo sistema. Use seu PIN de 6 dígitos.',
+        };
+      }
+      return {
+        success: false,
+        message:
+          'Não foi possível confirmar a biometria. Use o PIN de 6 dígitos.',
+      };
     }
   },
 };

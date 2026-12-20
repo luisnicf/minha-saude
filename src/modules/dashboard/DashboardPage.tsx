@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -18,6 +18,7 @@ import {
   UserCircle2,
 } from 'lucide-react';
 import { useProfile } from '../profile/ProfileProvider';
+import { PROFILE_ACCENT_STYLES } from '../profile/types';
 import { appointmentsRepository } from '../appointments/repository';
 import type { AppointmentWithDetails } from '../appointments/types';
 import { moodRepository } from '../mood/repository';
@@ -40,33 +41,38 @@ export function DashboardPage() {
   const [todayDoses, setTodayDoses] = useState<TodayDoseItem[]>([]);
   const [recentJournal, setRecentJournal] = useState<JournalEntry[]>([]);
 
-  const loadDashboard = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [appt, mood, sleep, doses, journal] = await Promise.all([
-        appointmentsRepository.getNextAppointment(activeProfileId),
-        moodRepository.getLatestEntry(activeProfileId),
-        sleepRepository.getLatestEntry(activeProfileId),
-        medicationsRepository.getTodayDoses(activeProfileId),
-        journalRepository.listEntries(activeProfileId),
-      ]);
-      setNextAppointment(appt);
-      setLatestMood(mood);
-      setLatestSleep(sleep);
-      setTodayDoses(doses);
-      setRecentJournal(journal.slice(0, 2));
-    } catch (error) {
-      console.error('Erro ao carregar painel inicial:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, [activeProfileId]);
+  const [todayLabel] = useState(() =>
+    format(new Date(), "EEEE, d 'de' MMMM", { locale: ptBR })
+  );
 
   useEffect(() => {
-    void loadDashboard();
-  }, [loadDashboard]);
-
-  const todayLabel = format(new Date(), "EEEE, d 'de' MMMM", { locale: ptBR });
+    let active = true;
+    async function load() {
+      try {
+        const [appt, mood, sleep, doses, journal] = await Promise.all([
+          appointmentsRepository.getNextAppointment(activeProfileId),
+          moodRepository.getLatestEntry(activeProfileId),
+          sleepRepository.getLatestEntry(activeProfileId),
+          medicationsRepository.getTodayDoses(activeProfileId),
+          journalRepository.listEntries(activeProfileId),
+        ]);
+        if (!active) return;
+        setNextAppointment(appt);
+        setLatestMood(mood);
+        setLatestSleep(sleep);
+        setTodayDoses(doses);
+        setRecentJournal(journal.slice(0, 2));
+      } catch (error) {
+        console.error('Erro ao carregar painel inicial:', error);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [activeProfileId]);
   const pendingDosesCount = todayDoses.filter(
     (d) => !d.log || d.log.status === 'adiado'
   ).length;
@@ -85,7 +91,7 @@ export function DashboardPage() {
           <Link
             to="/perfil"
             aria-label="Trocar ou gerenciar perfil"
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-tint-sage px-3 py-1 text-xs font-semibold text-primary transition-colors hover:bg-surface-container"
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-colors hover:opacity-90 ${PROFILE_ACCENT_STYLES[activeProfile?.avatar_accent ?? 'sage'].badge}`}
           >
             <UserCircle2 className="h-4 w-4" aria-hidden="true" />
             <span className="max-w-[140px] truncate">

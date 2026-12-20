@@ -5,10 +5,12 @@ import { ptBR } from 'date-fns/locale';
 import {
   Activity,
   Moon,
+  Pill,
   Plus,
   Smile,
   TrendingUp,
 } from 'lucide-react';
+import { TrendChart } from '../../shared/components/TrendChart';
 import { useProfile } from '../profile/ProfileProvider';
 import { moodRepository } from '../mood/repository';
 import { getMoodMeta, type MoodEntry } from '../mood/types';
@@ -20,6 +22,8 @@ import type {
   HeartRateEntry,
   WeightEntry,
 } from '../physical/types';
+import { medicationsRepository } from '../medications/repository';
+import type { MedicationLog } from '../medications/types';
 
 type RangeDays = 7 | 30 | 90;
 
@@ -35,17 +39,18 @@ export function EvolucaoPage() {
     []
   );
   const [heartRates, setHeartRates] = useState<HeartRateEntry[]>([]);
+  const [medLogs, setMedLogs] = useState<MedicationLog[]>([]);
 
-  const loadEvolution = useCallback(async () => {
-    setLoading(true);
+  const fetchEvolution = useCallback(async () => {
     try {
-      const [moodList, sleepList, weightList, bpList, hrList] =
+      const [moodList, sleepList, weightList, bpList, hrList, logList] =
         await Promise.all([
           moodRepository.listEntries(days, activeProfileId),
           sleepRepository.listEntries(days, activeProfileId),
           physicalRepository.listWeights(activeProfileId),
           physicalRepository.listBloodPressures(activeProfileId),
           physicalRepository.listHeartRates(activeProfileId),
+          medicationsRepository.listLogs(500, activeProfileId),
         ]);
 
       const cutoffMs = Date.now() - days * 24 * 60 * 60 * 1000;
@@ -59,6 +64,9 @@ export function EvolucaoPage() {
       setWeights(weightList.filter((w) => inRange(w.recorded_at)));
       setBloodPressures(bpList.filter((b) => inRange(b.recorded_at)));
       setHeartRates(hrList.filter((h) => inRange(h.recorded_at)));
+      setMedLogs(
+        logList.filter((l) => inRange(l.taken_at || l.scheduled_for))
+      );
     } catch (error) {
       console.error('Erro ao carregar evolução:', error);
     } finally {
@@ -67,8 +75,8 @@ export function EvolucaoPage() {
   }, [days, activeProfileId]);
 
   useEffect(() => {
-    void loadEvolution();
-  }, [loadEvolution]);
+    void Promise.resolve().then(() => fetchEvolution());
+  }, [fetchEvolution]);
 
   const moodSummary = useMemo(() => {
     if (moods.length === 0) return null;
@@ -79,11 +87,18 @@ export function EvolucaoPage() {
       moods.reduce((acc, m) => acc + m.energy, 0) / moods.length;
     const avgAnxiety =
       moods.reduce((acc, m) => acc + m.anxiety, 0) / moods.length;
+    const chronological = [...moods].slice(0, 14).reverse();
     return {
       count: moods.length,
-      avgScore: avgScore.toFixed(1),
-      avgEnergy: avgEnergy.toFixed(1),
-      avgAnxiety: avgAnxiety.toFixed(1),
+      avgScore: avgScore.toFixed(1).replace('.', ','),
+      avgEnergy: avgEnergy.toFixed(1).replace('.', ','),
+      avgAnxiety: avgAnxiety.toFixed(1).replace('.', ','),
+      labels: chronological.map((m) =>
+        format(parseISO(m.recorded_at), 'dd/MM')
+      ),
+      scores: chronological.map((m) => getMoodMeta(m.mood).chartScore),
+      energies: chronological.map((m) => m.energy),
+      anxieties: chronological.map((m) => m.anxiety),
     };
   }, [moods]);
 
@@ -94,12 +109,55 @@ export function EvolucaoPage() {
     );
     const avgQuality =
       sleeps.reduce((acc, s) => acc + s.quality, 0) / sleeps.length;
+    const chronological = [...sleeps].slice(0, 14).reverse();
     return {
       count: sleeps.length,
       avgDurationLabel: formatDuration(avgMinutes),
-      avgQuality: avgQuality.toFixed(1),
+      avgQuality: avgQuality.toFixed(1).replace('.', ','),
+      labels: chronological.map((s) => format(parseISO(s.sleep_end), 'dd/MM')),
+      hours: chronological.map(
+        (s) => Math.round((s.duration_minutes / 60) * 10) / 10
+      ),
     };
   }, [sleeps]);
+
+  const adherenceSummary = useMemo(() => {
+    if (medLogs.length === 0) return null;
+    const taken = medLogs.filter((l) => l.status === 'tomado').length;
+    const delayed = medLogs.filter((l) => l.status === 'adiado').length;
+    const skipped = medLogs.filter((l) => l.status === 'ignorado').length;
+    const rate = Math.round((taken / medLogs.length) * 100);
+    return {
+      total: medLogs.length,
+      taken,
+      delayed,
+      skipped,
+      rate,
+    };
+  }, [medLogs]);
+
+  const weightChart = useMemo(() => {
+    const chronological = [...weights].slice(0, 14).reverse();
+    if (chronological.length < 2) return null;
+    return {
+      labels: chronological.map((w) =>
+        format(parseISO(w.recorded_at), 'dd/MM')
+      ),
+      values: chronological.map((w) => w.weight_kg),
+    };
+  }, [weights]);
+
+  const bpChart = useMemo(() => {
+    const chronological = [...bloodPressures].slice(0, 14).reverse();
+    if (chronological.length < 2) return null;
+    return {
+      labels: chronological.map((b) =>
+        format(parseISO(b.recorded_at), 'dd/MM')
+      ),
+      systolic: chronological.map((b) => b.systolic),
+      diastolic: chronological.map((b) => b.diastolic),
+    };
+  }, [bloodPressures]);
 
   return (
     <div className="space-y-6 px-5 pt-4 pb-24">
@@ -112,11 +170,10 @@ export function EvolucaoPage() {
             {activeProfile?.name ?? 'Meu perfil'}
           </span>
         </div>
-        <h1 className="font-display text-2xl text-on-surface">
-          Evolução
-        </h1>
+        <h1 className="font-display text-2xl text-on-surface">Evolução</h1>
         <p className="text-sm text-on-surface-variant">
-          Acompanhe padrões de humor, sono e medidas físicas ao longo do tempo.
+          Acompanhe padrões de humor, sono, adesão a medicamentos e medidas
+          físicas ao longo do tempo.
         </p>
       </header>
 
@@ -131,8 +188,122 @@ export function EvolucaoPage() {
             <button
               key={option}
               type="button"
-              onClick={() => setDays(option)}
-              className={`min-h-[44px] rounded-full px-4 py-2 text-xs font-semibold font-tabular transition-colors ${ active ? 'bg-primary text-primary-foreground' : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container' }`} > {option} dias </button> ); })} </div>  {loading ? ( <div className="space-y-3"> {[1, 2, 3].map((n) => ( <div key={n} className="h-28 animate-pulse rounded-xl bg-surface-container-low" /> ))} </div> ) : ( <div className="space-y-4"> {/* Humor */} <section aria-label="Panorama de humor" className="rounded-xl bg-surface-container-low p-4 shadow-soft" > <div className="flex items-center justify-between gap-2"> <div className="flex items-center gap-2.5"> <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-lavender text-secondary"> <Smile className="h-5 w-5" aria-hidden="true" /> </div> <div> <h2 className="text-sm font-semibold text-on-surface"> Humor ({days} dias) </h2> <p className="text-xs text-on-surface-variant"> {moodSummary ? `${moodSummary.count} registro(s) no período`
+              onClick={() => {
+                setLoading(true);
+                setDays(option);
+              }}
+              className={`min-h-[44px] rounded-full px-4 py-2 text-xs font-semibold font-tabular transition-colors ${
+                active
+                  ? 'bg-primary text-primary-foreground'
+                  : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'
+              }`}
+            >
+              {option} dias
+            </button>
+          );
+        })}
+      </div>
+
+      {loading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="h-28 animate-pulse rounded-xl bg-surface-container-low"
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {/* Adesão a Medicamentos */}
+          <section
+            aria-label="Adesão a medicamentos"
+            className="rounded-xl bg-surface-container-low p-4 shadow-soft"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-sage text-primary">
+                  <Pill className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-on-surface">
+                    Adesão a medicamentos ({days} dias)
+                  </h2>
+                  <p className="text-xs text-on-surface-variant">
+                    {adherenceSummary
+                      ? `${adherenceSummary.total} dose(s) registrada(s)`
+                      : 'Sem registros de doses no período'}
+                  </p>
+                </div>
+              </div>
+
+              <Link
+                to="/medicamentos"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-primary hover:bg-surface-container-high"
+              >
+                <span>Abrir</span>
+              </Link>
+            </div>
+
+            {adherenceSummary ? (
+              <div className="mt-3 space-y-2.5">
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-container-high">
+                  <div
+                    className="h-full rounded-full bg-primary transition-all"
+                    style={{ width: `${adherenceSummary.rate}%` }}
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-center font-tabular">
+                  <div className="rounded-lg bg-surface-container p-2">
+                    <p className="text-[11px] text-on-surface-variant">
+                      Adesão
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-primary">
+                      {adherenceSummary.rate}%
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-surface-container p-2">
+                    <p className="text-[11px] text-on-surface-variant">
+                      Tomadas
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-on-surface">
+                      {adherenceSummary.taken}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-surface-container p-2">
+                    <p className="text-[11px] text-on-surface-variant">
+                      Adiadas / Ign.
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-on-surface">
+                      {adherenceSummary.delayed + adherenceSummary.skipped}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-on-surface-variant">
+                Registre suas doses diárias para acompanhar sua taxa de adesão.
+              </p>
+            )}
+          </section>
+
+          {/* Humor */}
+          <section
+            aria-label="Panorama de humor"
+            className="rounded-xl bg-surface-container-low p-4 shadow-soft"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-lavender text-secondary">
+                  <Smile className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-on-surface">
+                    Humor ({days} dias)
+                  </h2>
+                  <p className="text-xs text-on-surface-variant">
+                    {moodSummary
+                      ? `${moodSummary.count} registro(s) no período`
                       : 'Sem registros no período'}
                   </p>
                 </div>
@@ -148,26 +319,58 @@ export function EvolucaoPage() {
             </div>
 
             {moodSummary ? (
-              <div className="mt-3 grid grid-cols-3 gap-2 text-center font-tabular">
-                <div className="rounded-lg bg-surface-container p-2.5">
-                  <p className="text-[11px] text-on-surface-variant">Índice</p>
-                  <p className="mt-0.5 text-sm font-semibold text-on-surface">
-                    {moodSummary.avgScore}/5
-                  </p>
+              <>
+                <div className="mt-3 grid grid-cols-3 gap-2 text-center font-tabular">
+                  <div className="rounded-lg bg-surface-container p-2.5">
+                    <p className="text-[11px] text-on-surface-variant">
+                      Índice
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-on-surface">
+                      {moodSummary.avgScore}/5
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-surface-container p-2.5">
+                    <p className="text-[11px] text-on-surface-variant">
+                      Energia
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-on-surface">
+                      {moodSummary.avgEnergy}/5
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-surface-container p-2.5">
+                    <p className="text-[11px] text-on-surface-variant">
+                      Ansiedade
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-on-surface">
+                      {moodSummary.avgAnxiety}/5
+                    </p>
+                  </div>
                 </div>
-                <div className="rounded-lg bg-surface-container p-2.5">
-                  <p className="text-[11px] text-on-surface-variant">Energia</p>
-                  <p className="mt-0.5 text-sm font-semibold text-on-surface">
-                    {moodSummary.avgEnergy}/5
-                  </p>
-                </div>
-                <div className="rounded-lg bg-surface-container p-2.5">
-                  <p className="text-[11px] text-on-surface-variant">Ansiedade</p>
-                  <p className="mt-0.5 text-sm font-semibold text-on-surface">
-                    {moodSummary.avgAnxiety}/5
-                  </p>
-                </div>
-              </div>
+
+                <TrendChart
+                  ariaLabel="Tendência de humor, energia e ansiedade"
+                  labels={moodSummary.labels}
+                  minValue={1}
+                  maxValue={5}
+                  series={[
+                    {
+                      label: 'Humor',
+                      colorVar: '--ms-primary',
+                      values: moodSummary.scores,
+                    },
+                    {
+                      label: 'Energia',
+                      colorVar: '--ms-secondary',
+                      values: moodSummary.energies,
+                    },
+                    {
+                      label: 'Ansiedade',
+                      colorVar: '--ms-coral',
+                      values: moodSummary.anxieties,
+                    },
+                  ]}
+                />
+              </>
             ) : (
               <p className="mt-3 text-xs text-on-surface-variant">
                 Adicione registros de humor para visualizar médias e tendências.
@@ -207,27 +410,44 @@ export function EvolucaoPage() {
             </div>
 
             {sleepSummary ? (
-              <div className="mt-3 grid grid-cols-2 gap-2 text-center font-tabular">
-                <div className="rounded-lg bg-surface-container p-2.5">
-                  <p className="text-[11px] text-on-surface-variant">
-                    Duração média
-                  </p>
-                  <p className="mt-0.5 text-sm font-semibold text-on-surface">
-                    {sleepSummary.avgDurationLabel}
-                  </p>
+              <>
+                <div className="mt-3 grid grid-cols-2 gap-2 text-center font-tabular">
+                  <div className="rounded-lg bg-surface-container p-2.5">
+                    <p className="text-[11px] text-on-surface-variant">
+                      Duração média
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-on-surface">
+                      {sleepSummary.avgDurationLabel}
+                    </p>
+                  </div>
+                  <div className="rounded-lg bg-surface-container p-2.5">
+                    <p className="text-[11px] text-on-surface-variant">
+                      Qualidade média
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-on-surface">
+                      {sleepSummary.avgQuality}/5
+                    </p>
+                  </div>
                 </div>
-                <div className="rounded-lg bg-surface-container p-2.5">
-                  <p className="text-[11px] text-on-surface-variant">
-                    Qualidade média
-                  </p>
-                  <p className="mt-0.5 text-sm font-semibold text-on-surface">
-                    {sleepSummary.avgQuality}/5
-                  </p>
-                </div>
-              </div>
+
+                <TrendChart
+                  ariaLabel="Tendência de horas dormidas"
+                  labels={sleepSummary.labels}
+                  minValue={0}
+                  unit="h"
+                  series={[
+                    {
+                      label: 'Horas de sono',
+                      colorVar: '--ms-secondary',
+                      values: sleepSummary.hours,
+                    },
+                  ]}
+                />
+              </>
             ) : (
               <p className="mt-3 text-xs text-on-surface-variant">
-                Registre suas noites de sono para acompanhar a média de descanso.
+                Registre suas noites de sono para acompanhar a média de
+                descanso.
               </p>
             )}
           </section>
@@ -266,7 +486,8 @@ export function EvolucaoPage() {
               {weights[0] && (
                 <div className="flex items-center justify-between rounded-lg bg-surface-container px-3 py-2">
                   <span className="font-semibold text-on-surface">
-                    Último peso: {String(weights[0].weight_kg).replace('.', ',')} kg
+                    Último peso:{' '}
+                    {String(weights[0].weight_kg).replace('.', ',')} kg
                   </span>
                   <span className="text-on-surface-variant">
                     {format(parseISO(weights[0].recorded_at), 'dd/MM/yyyy', {
@@ -274,6 +495,21 @@ export function EvolucaoPage() {
                     })}
                   </span>
                 </div>
+              )}
+
+              {weightChart && (
+                <TrendChart
+                  ariaLabel="Tendência de peso corporal em kg"
+                  labels={weightChart.labels}
+                  unit=" kg"
+                  series={[
+                    {
+                      label: 'Peso (kg)',
+                      colorVar: '--ms-primary',
+                      values: weightChart.values,
+                    },
+                  ]}
+                />
               )}
 
               {bloodPressures[0] && (
@@ -292,6 +528,26 @@ export function EvolucaoPage() {
                 </div>
               )}
 
+              {bpChart && (
+                <TrendChart
+                  ariaLabel="Tendência de pressão arterial sistólica e diastólica"
+                  labels={bpChart.labels}
+                  unit=" mmHg"
+                  series={[
+                    {
+                      label: 'Sistólica',
+                      colorVar: '--ms-coral',
+                      values: bpChart.systolic,
+                    },
+                    {
+                      label: 'Diastólica',
+                      colorVar: '--ms-tertiary',
+                      values: bpChart.diastolic,
+                    },
+                  ]}
+                />
+              )}
+
               {heartRates[0] && (
                 <div className="flex items-center justify-between rounded-lg bg-surface-container px-3 py-2">
                   <span className="font-semibold text-on-surface">
@@ -306,7 +562,7 @@ export function EvolucaoPage() {
               )}
 
               {!weights[0] && !bloodPressures[0] && !heartRates[0] && (
-                <p className="text-xs text-on-surface-variant font-sans">
+                <p className="font-sans text-xs text-on-surface-variant">
                   Nenhuma medida ou sinal físico registrado neste período.
                 </p>
               )}
@@ -322,7 +578,9 @@ export function EvolucaoPage() {
               aria-hidden="true"
             />
             <p className="text-xs leading-relaxed text-on-surface-variant">
-              Indicadores exibidos para apoio à organização pessoal e conversa em consultas. Não substituem avaliação ou diagnóstico profissional.
+              Indicadores exibidos para apoio à organização pessoal e conversa
+              em consultas. Não substituem avaliação ou diagnóstico
+              profissional.
             </p>
           </section>
         </div>

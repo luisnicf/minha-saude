@@ -1,70 +1,145 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Delete, Fingerprint, Lock } from 'lucide-react';
 import { useAppLock } from '../../core/security/appLockProvider';
+import { appLockService } from '../../core/security/appLockService';
 
 const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] as const;
 
 export function AppLockOverlay() {
-  const { settings, isLocked, unlockWithPin, unlockWithBiometric } =
-    useAppLock();
+  const {
+    settings,
+    biometricAvailable,
+    isLocked,
+    unlockWithPin,
+    unlockWithBiometric,
+  } = useAppLock();
 
   const [pin, setPin] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
 
-  const handleSubmitPin = useCallbackOrDirect(async (candidate: string) => {
-    if (candidate.length !== 6) return;
-    setSubmitting(true);
-    setErrorMsg(null);
-    try {
-      const ok = await unlockWithPin(candidate);
-      if (!ok) {
-        setErrorMsg('PIN incorreto. Tente novamente.');
-        setPin('');
+  const canUseBiometric = settings.biometricEnabled && biometricAvailable;
+
+  // Verifica bloqueio progressivo persistido ao exibir overlay
+  useEffect(() => {
+    if (!isLocked || !settings.hasPin) return;
+    let active = true;
+    void appLockService.getRemainingLockoutSeconds().then((sec) => {
+      if (active && sec > 0) {
+        setLockoutSeconds(sec);
       }
-    } finally {
-      setSubmitting(false);
-    }
-  });
+    });
+    return () => {
+      active = false;
+    };
+  }, [isLocked, settings.hasPin]);
 
+  // Contagem regressiva do bloqueio progressivo
   useEffect(() => {
-    if (!isLocked) {
-      setPin('');
+    if (lockoutSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setLockoutSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lockoutSeconds]);
+
+  const submitPin = useCallback(
+    async (candidate: string) => {
+      if (candidate.length !== 6) return;
+      setSubmitting(true);
       setErrorMsg(null);
-    }
-  }, [isLocked]);
+      try {
+        const res = await unlockWithPin(candidate);
+        if (res.ok) {
+          setPin('');
+          setLockoutSeconds(0);
+        } else {
+          setPin('');
+          if (res.lockoutSeconds && res.lockoutSeconds > 0) {
+            setLockoutSeconds(res.lockoutSeconds);
+            setErrorMsg(
+              `Muitas tentativas incorretas. Aguarde ${res.lockoutSeconds}s para tentar novamente.`
+            );
+          } else if (
+            typeof res.remainingAttempts === 'number' &&
+            res.remainingAttempts > 0
+          ) {
+            setErrorMsg(
+              `PIN incorreto. Restam ${res.remainingAttempts} tentativa(s) antes do bloqueio temporário.`
+            );
+          } else {
+            setErrorMsg('PIN incorreto. Tente novamente.');
+          }
+        }
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [unlockWithPin]
+  );
 
-  useEffect(() => {
-    if (!isLocked || pin.length !== 6) return;
-    void handleSubmitPin(pin);
-  }, [isLocked, pin, handleSubmitPin]);
+  const appendDigit = useCallback(
+    (digit: string) => {
+      if (submitting || lockoutSeconds > 0) return;
+      setErrorMsg(null);
+      setPin((prev) => {
+        if (prev.length >= 6) return prev;
+        const next = `${prev}${digit}`;
+        if (next.length === 6) {
+          void submitPin(next);
+        }
+        return next;
+      });
+    },
+    [submitting, lockoutSeconds, submitPin]
+  );
 
-  if (!isLocked || !settings.hasPin) return null;
-
-  function appendDigit(digit: string) {
-    if (submitting || pin.length >= 6) return;
-    setErrorMsg(null);
-    setPin((prev) => `${prev}${digit}`);
-  }
-
-  function backspace() {
-    if (submitting) return;
+  const backspace = useCallback(() => {
+    if (submitting || lockoutSeconds > 0) return;
     setErrorMsg(null);
     setPin((prev) => prev.slice(0, -1));
-  }
+  }, [submitting, lockoutSeconds]);
+
+  useEffect(() => {
+    if (!isLocked || !settings.hasPin) return;
+
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key >= '0' && event.key <= '9') {
+        event.preventDefault();
+        appendDigit(event.key);
+      } else if (event.key === 'Backspace') {
+        event.preventDefault();
+        backspace();
+      }
+    }
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isLocked, settings.hasPin, appendDigit, backspace]);
+
+  if (!isLocked || !settings.hasPin) return null;
 
   async function handleBiometric() {
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      const ok = await unlockWithBiometric();
-      if (!ok) {
-        setErrorMsg('Biometria indisponível neste momento. Use o PIN de 6 dígitos.');
+      const result = await unlockWithBiometric();
+      if (result.success) {
+        setPin('');
+        setLockoutSeconds(0);
+      } else {
+        setErrorMsg(
+          result.message ??
+            'Biometria indisponível neste momento. Use o PIN de 6 dígitos.'
+        );
       }
     } finally {
       setSubmitting(false);
     }
   }
+
+  const keypadDisabled = submitting || lockoutSeconds > 0;
 
   return (
     <div
@@ -83,7 +158,9 @@ export function AppLockOverlay() {
             Minha Saúde bloqueado
           </h1>
           <p className="mt-1 text-xs text-on-surface-variant">
-            Digite seu PIN de 6 dígitos para continuar.
+            {lockoutSeconds > 0
+              ? `Aguarde ${lockoutSeconds}s para tentar novamente.`
+              : 'Digite seu PIN de 6 dígitos para continuar.'}
           </p>
         </div>
 
@@ -115,15 +192,15 @@ export function AppLockOverlay() {
             <button
               key={digit}
               type="button"
-              disabled={submitting}
+              disabled={keypadDisabled}
               onClick={() => appendDigit(digit)}
-              className="flex min-h-[52px] items-center justify-center rounded-2xl bg-surface-container-low font-display text-xl text-on-surface shadow-soft transition-colors hover:bg-surface-container active:bg-surface-container-high"
+              className="flex min-h-[52px] items-center justify-center rounded-2xl bg-surface-container-low font-display text-xl text-on-surface shadow-soft transition-colors hover:bg-surface-container active:bg-surface-container-high disabled:opacity-40"
             >
               {digit}
             </button>
           ))}
 
-          {settings.biometricEnabled ? (
+          {canUseBiometric ? (
             <button
               type="button"
               disabled={submitting}
@@ -139,16 +216,16 @@ export function AppLockOverlay() {
 
           <button
             type="button"
-            disabled={submitting}
+            disabled={keypadDisabled}
             onClick={() => appendDigit('0')}
-            className="flex min-h-[52px] items-center justify-center rounded-2xl bg-surface-container-low font-display text-xl text-on-surface shadow-soft transition-colors hover:bg-surface-container active:bg-surface-container-high"
+            className="flex min-h-[52px] items-center justify-center rounded-2xl bg-surface-container-low font-display text-xl text-on-surface shadow-soft transition-colors hover:bg-surface-container active:bg-surface-container-high disabled:opacity-40"
           >
             0
           </button>
 
           <button
             type="button"
-            disabled={submitting || pin.length === 0}
+            disabled={keypadDisabled || pin.length === 0}
             onClick={backspace}
             aria-label="Apagar último dígito"
             className="flex min-h-[52px] items-center justify-center rounded-2xl bg-surface-container-low text-on-surface shadow-soft transition-colors hover:bg-surface-container disabled:opacity-40"
@@ -159,10 +236,4 @@ export function AppLockOverlay() {
       </div>
     </div>
   );
-}
-
-function useCallbackOrDirect<TArgs extends unknown[], TResult>(
-  fn: (...args: TArgs) => TResult
-): (...args: TArgs) => TResult {
-  return fn;
 }

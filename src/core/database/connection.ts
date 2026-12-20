@@ -28,10 +28,18 @@ async function loadWebDbBytes(): Promise<Uint8Array | null> {
         req.result.createObjectStore(IDB_STORE);
       };
       req.onsuccess = () => {
-        const tx = req.result.transaction(IDB_STORE, 'readonly');
+        const database = req.result;
+        const tx = database.transaction(IDB_STORE, 'readonly');
         const getReq = tx.objectStore(IDB_STORE).get(DB_NAME);
-        getReq.onsuccess = () => resolve((getReq.result as Uint8Array) ?? null);
-        getReq.onerror = () => resolve(null);
+        getReq.onsuccess = () => {
+          const result = (getReq.result as Uint8Array) ?? null;
+          database.close();
+          resolve(result);
+        };
+        getReq.onerror = () => {
+          database.close();
+          resolve(null);
+        };
       };
       req.onerror = () => resolve(null);
     } catch {
@@ -81,6 +89,7 @@ class DatabaseService {
   private isNative = Capacitor.isNativePlatform();
   private transactionActive = false;
   private transactionQueue: Promise<void> = Promise.resolve();
+  private persistQueue: Promise<void> = Promise.resolve();
 
   public async initialize(): Promise<void> {
     if (this.nativeDb || this.webDb) return;
@@ -303,10 +312,20 @@ class DatabaseService {
     return this.runInExclusiveTransaction(work);
   }
 
+  public async execInTransaction(sql: string): Promise<void> {
+    await this.initialize();
+    await this.executeRaw(sql, false);
+  }
+
   private async persistWebStore(): Promise<void> {
     if (!this.isNative && this.webDb) {
       const bytes = this.webDb.export();
-      await saveWebDbBytes(bytes);
+      const nextPersist = this.persistQueue.then(
+        () => saveWebDbBytes(bytes),
+        () => saveWebDbBytes(bytes)
+      );
+      this.persistQueue = nextPersist.catch(() => undefined);
+      await nextPersist;
     }
   }
 }

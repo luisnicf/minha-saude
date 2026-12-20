@@ -97,7 +97,7 @@ export function TimelinePage() {
         heartRates,
       ] = await Promise.all([
         appointmentsRepository.listAppointments(activeProfileId),
-        medicationsRepository.listLogs(60, activeProfileId),
+        medicationsRepository.listLogs(500, activeProfileId),
         examsRepository.listExams(activeProfileId),
         moodRepository.listEntries(undefined, activeProfileId),
         sleepRepository.listEntries(undefined, activeProfileId),
@@ -195,6 +195,7 @@ export function TimelinePage() {
             ? `Cintura: ${String(w.waist_cm).replace('.', ',')} cm`
             : 'Medida corporal',
           timestamp: w.recorded_at,
+          editTo: `/saude-fisica/${w.id}/editar?tipo=peso`,
         });
       }
 
@@ -206,6 +207,7 @@ export function TimelinePage() {
           title: `PA: ${bp.systolic}/${bp.diastolic} mmHg`,
           subtitle: bp.notes || 'Registro pressórico',
           timestamp: bp.recorded_at,
+          editTo: `/saude-fisica/${bp.id}/editar?tipo=pressao`,
         });
       }
 
@@ -217,6 +219,7 @@ export function TimelinePage() {
           title: `FC: ${hr.bpm} bpm`,
           subtitle: hr.notes || 'Frequência registrada',
           timestamp: hr.recorded_at,
+          editTo: `/saude-fisica/${hr.id}/editar?tipo=frequencia`,
         });
       }
 
@@ -233,12 +236,13 @@ export function TimelinePage() {
     }
   }, [activeProfileId]);
 
+  const [nowMs] = useState(() => Date.now());
+
   useEffect(() => {
-    void loadTimeline();
+    void Promise.resolve().then(() => loadTimeline());
   }, [loadTimeline]);
 
   const filteredItems = useMemo(() => {
-    const nowMs = Date.now();
     const dayMs = 24 * 60 * 60 * 1000;
 
     return items.filter((item) => {
@@ -256,7 +260,7 @@ export function TimelinePage() {
 
       return true;
     });
-  }, [items, category, periodDays, exactDate]);
+  }, [items, category, periodDays, exactDate, nowMs]);
 
   return (
     <div className="space-y-5 px-5 pt-4 pb-24">

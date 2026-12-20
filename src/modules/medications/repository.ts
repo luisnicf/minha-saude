@@ -2,11 +2,12 @@ import { db } from '../../core/database/connection';
 import { notificationService } from '../../core/notifications/notificationService';
 import { generateId, nowIso } from '../../shared/utils/id';
 import { profilesRepository } from '../profile/repository';
-import type {
-  Medication,
-  MedicationLog,
-  MedicationLogStatus,
-  TodayDoseItem,
+import {
+  isSosFrequency,
+  type Medication,
+  type MedicationLog,
+  type MedicationLogStatus,
+  type TodayDoseItem,
 } from './types';
 
 interface RawMedicationRow {
@@ -116,7 +117,9 @@ export const medicationsRepository = {
     const now = nowIso();
     const id = generateId();
     const activeProfileId = await resolveProfileId(data.profile_id);
-    const cleanSchedules = [...new Set(data.schedules.filter(Boolean))].sort();
+    const cleanSchedules = isSosFrequency(data.frequency)
+      ? []
+      : [...new Set(data.schedules.filter(Boolean))].sort();
     const schedulesJson = JSON.stringify(cleanSchedules);
 
     await db.run(
@@ -147,7 +150,10 @@ export const medicationsRepository = {
       id,
       name: data.name.trim(),
       dosage: data.dosage.trim(),
+      frequency: data.frequency,
       schedules: cleanSchedules,
+      start_date: data.start_date,
+      end_date: data.end_date || null,
       is_active: data.is_active,
     });
 
@@ -187,7 +193,9 @@ export const medicationsRepository = {
       notes?: string;
     }
   ): Promise<void> {
-    const cleanSchedules = [...new Set(data.schedules.filter(Boolean))].sort();
+    const cleanSchedules = isSosFrequency(data.frequency)
+      ? []
+      : [...new Set(data.schedules.filter(Boolean))].sort();
     const schedulesJson = JSON.stringify(cleanSchedules);
 
     await db.run(
@@ -226,7 +234,10 @@ export const medicationsRepository = {
       id,
       name: data.name.trim(),
       dosage: data.dosage.trim(),
+      frequency: data.frequency,
       schedules: cleanSchedules,
+      start_date: data.start_date,
+      end_date: data.end_date || null,
       is_active: data.is_active,
     });
   },
@@ -242,7 +253,10 @@ export const medicationsRepository = {
         id: med.id,
         name: med.name,
         dosage: med.dosage,
+        frequency: med.frequency,
         schedules: med.schedulesList,
+        start_date: med.start_date,
+        end_date: med.end_date,
         is_active: isActive,
       });
     }
@@ -265,6 +279,7 @@ export const medicationsRepository = {
 
     const activeToday = allMeds.filter((med) => {
       if (!med.is_active) return false;
+      if (isSosFrequency(med.frequency)) return false;
       if (med.start_date && med.start_date > todayStr) return false;
       if (med.end_date && med.end_date < todayStr) return false;
       return med.schedulesList.length > 0;
@@ -363,13 +378,44 @@ export const medicationsRepository = {
     }
   },
 
+  async logSosDose(data: {
+    medication: Medication;
+    taken_at: string;
+    notes?: string;
+    profile_id?: string;
+  }): Promise<void> {
+    const now = nowIso();
+    const activeProfileId = await resolveProfileId(data.profile_id);
+    const trimmedNotes = data.notes?.trim();
+    const formattedNotes = trimmedNotes
+      ? `[SOS] ${trimmedNotes}`
+      : '[SOS] Dose avulsa';
+
+    await db.run(
+      `INSERT INTO medication_logs (
+        id, profile_id, medication_id, scheduled_for, taken_at, status, notes, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'tomado', ?, ?, ?);`,
+      [
+        generateId(),
+        activeProfileId,
+        data.medication.id,
+        data.taken_at,
+        data.taken_at,
+        formattedNotes,
+        now,
+        now,
+      ]
+    );
+  },
+
   async listLogs(limit = 60, profileId?: string): Promise<MedicationLog[]> {
     const activeProfileId = await resolveProfileId(profileId);
     return db.query<MedicationLog>(
       `SELECT
         l.*,
         m.name AS medication_name,
-        m.dosage AS medication_dosage
+        m.dosage AS medication_dosage,
+        m.frequency AS medication_frequency
       FROM medication_logs l
       INNER JOIN medications m ON l.medication_id = m.id
       WHERE l.deleted_at IS NULL AND m.deleted_at IS NULL AND l.profile_id = ?

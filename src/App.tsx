@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { db } from './core/database/connection';
+import { rescheduleAllNotifications } from './core/notifications/notificationSync';
 import { AppLockProvider } from './core/security/appLockProvider';
 import { AppShell } from './shared/components/AppShell';
 import { AppLockOverlay } from './shared/components/AppLockOverlay';
@@ -13,6 +14,7 @@ import { EvolucaoPage } from './modules/evolution/EvolucaoPage';
 import { PerfilPage } from './modules/profile/PerfilPage';
 import { AppointmentsPage } from './modules/appointments/AppointmentsPage';
 import { AppointmentFormPage } from './modules/appointments/AppointmentFormPage';
+import { ProvidersLocationsPage } from './modules/appointments/ProvidersLocationsPage';
 import { MoodPage } from './modules/mood/MoodPage';
 import { MoodFormPage } from './modules/mood/MoodFormPage';
 import { SleepPage } from './modules/sleep/SleepPage';
@@ -39,6 +41,9 @@ export function App() {
     async function init() {
       try {
         await db.initialize();
+        void rescheduleAllNotifications().catch((err) => {
+          console.error('Erro ao sincronizar lembretes locais:', err);
+        });
         if (active) {
           setDbReady(true);
         }
@@ -87,11 +92,16 @@ export function App() {
     );
   }
 
+  const routerBase =
+    import.meta.env.BASE_URL && import.meta.env.BASE_URL !== '/'
+      ? import.meta.env.BASE_URL.replace(/\/+$/, '')
+      : undefined;
+
   return (
     <ThemeProvider>
       <AppLockProvider>
         <ProfileProvider>
-          <BrowserRouter>
+          <BrowserRouter basename={routerBase}>
             <Routes>
               <Route path="/" element={<AppShell />}>
                 <Route index element={<DashboardPage />} />
@@ -116,6 +126,7 @@ export function App() {
                 <Route path="agenda" element={<AppointmentsPage />} />
                 <Route path="agenda/novo" element={<AppointmentFormPage />} />
                 <Route path="agenda/:id/editar" element={<AppointmentFormPage />} />
+                <Route path="cadastros" element={<ProvidersLocationsPage />} />
 
                 <Route path="humor" element={<MoodPage />} />
                 <Route path="humor/novo" element={<MoodFormPage />} />

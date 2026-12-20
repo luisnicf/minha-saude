@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { moodRepository } from './repository';
-import { getMoodMeta, type MoodEntry } from './types';
+import { getMoodMeta, getThoughtLabel, type MoodEntry } from './types';
 
 function average(values: number[]): string {
   if (values.length === 0) return '—';
@@ -39,8 +39,10 @@ export function MoodPage() {
     }
   }, []);
 
+  const [nowMs] = useState(() => Date.now());
+
   useEffect(() => {
-    void loadEntries();
+    void Promise.resolve().then(() => loadEntries());
   }, [loadEntries]);
 
   async function handleConfirmDelete() {
@@ -58,7 +60,7 @@ export function MoodPage() {
   }
 
   const stats7d = useMemo(() => {
-    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const cutoff = nowMs - 7 * 24 * 60 * 60 * 1000;
     const recent = entries.filter(
       (e) => new Date(e.recorded_at).getTime() >= cutoff
     );
@@ -68,10 +70,10 @@ export function MoodPage() {
       anxiety: average(recent.map((e) => e.anxiety)),
       irritability: average(recent.map((e) => e.irritability)),
     };
-  }, [entries]);
+  }, [entries, nowMs]);
 
   const stats30d = useMemo(() => {
-    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const cutoff = nowMs - 30 * 24 * 60 * 60 * 1000;
     const recent = entries.filter(
       (e) => new Date(e.recorded_at).getTime() >= cutoff
     );
@@ -80,13 +82,13 @@ export function MoodPage() {
       energy: average(recent.map((e) => e.energy)),
       anxiety: average(recent.map((e) => e.anxiety)),
     };
-  }, [entries]);
+  }, [entries, nowMs]);
 
   const filteredEntries = useMemo(() => {
     if (periodDays === 'all') return entries;
-    const cutoff = Date.now() - Number(periodDays) * 24 * 60 * 60 * 1000;
+    const cutoff = nowMs - Number(periodDays) * 24 * 60 * 60 * 1000;
     return entries.filter((e) => new Date(e.recorded_at).getTime() >= cutoff);
-  }, [entries, periodDays]);
+  }, [entries, periodDays, nowMs]);
 
   return (
     <div className="space-y-6 px-5 pt-4 pb-24">
@@ -254,7 +256,9 @@ export function MoodPage() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <span className="inline-flex items-center rounded-full bg-tint-lavender px-3 py-0.5 text-xs font-semibold text-secondary">
+                    <span
+                      className={`inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+                    >
                       {meta.label}
                     </span>
                     <p className="mt-1.5 text-xs text-on-surface-variant font-tabular">
@@ -288,7 +292,19 @@ export function MoodPage() {
                   <span>Ansiedade: {entry.anxiety}/5</span>
                   <span>Irritabilidade: {entry.irritability}/5</span>
                   <span>Impulsividade: {entry.impulsivity}/5</span>
+                  <span className="font-sans">
+                    Pensamentos: {getThoughtLabel(entry.thoughts)}
+                  </span>
                 </div>
+
+                {entry.events && (
+                  <p className="mt-2 rounded-lg bg-surface-container px-3 py-1.5 text-xs text-on-surface-variant">
+                    <span className="font-semibold text-on-surface">
+                      Contexto:{' '}
+                    </span>
+                    {entry.events}
+                  </p>
+                )}
 
                 {entry.notes && (
                   <p className="mt-2 text-xs leading-relaxed text-on-surface-variant">

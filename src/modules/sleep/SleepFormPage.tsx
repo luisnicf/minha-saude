@@ -66,7 +66,7 @@ export function SleepFormPage() {
   }, [id]);
 
   useEffect(() => {
-    void loadEntry();
+    void Promise.resolve().then(() => loadEntry());
   }, [loadEntry]);
 
   const computedMinutes = useMemo(() => {

@@ -79,7 +79,7 @@ export function MoodFormPage() {
   }, [id]);
 
   useEffect(() => {
-    void loadEntry();
+    void Promise.resolve().then(() => loadEntry());
   }, [loadEntry]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {

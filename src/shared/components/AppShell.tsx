@@ -59,7 +59,10 @@ const RIGHT_DESTINATIONS: NavDestination[] = [
     label: 'Perfil',
     to: '/perfil',
     icon: User,
-    matches: (p) => p.startsWith('/perfil') || p.startsWith('/configuracoes'),
+    matches: (p) =>
+      p.startsWith('/perfil') ||
+      p.startsWith('/configuracoes') ||
+      p.startsWith('/cadastros'),
   },
 ];
 

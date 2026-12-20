@@ -14,6 +14,7 @@ import {
   UserCircle2,
 } from 'lucide-react';
 import { useProfile } from '../profile/ProfileProvider';
+import { PROFILE_ACCENT_STYLES } from '../profile/types';
 
 interface ModuleCardItem {
   id: string;
@@ -152,7 +153,7 @@ export function MinhaSaudePage() {
 
           <Link
             to="/perfil"
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-tint-sage px-3 py-1 text-xs font-semibold text-primary"
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${PROFILE_ACCENT_STYLES[activeProfile?.avatar_accent ?? 'sage'].badge}`}
           >
             <UserCircle2 className="h-4 w-4" aria-hidden="true" />
             <span className="max-w-[140px] truncate">

@@ -34,8 +34,10 @@ export function JournalPage() {
     }
   }, []);
 
+  const [nowMs] = useState(() => Date.now());
+
   useEffect(() => {
-    void loadEntries();
+    void Promise.resolve().then(() => loadEntries());
   }, [loadEntries]);
 
   async function handleConfirmDelete() {
@@ -57,7 +59,7 @@ export function JournalPage() {
     const cutoff =
       periodDays === 'all'
         ? null
-        : Date.now() - Number(periodDays) * 24 * 60 * 60 * 1000;
+        : nowMs - Number(periodDays) * 24 * 60 * 60 * 1000;
 
     return entries.filter((entry) => {
       if (cutoff !== null && new Date(entry.recorded_at).getTime() < cutoff) {
@@ -69,7 +71,7 @@ export function JournalPage() {
       const inTags = entry.tagsList.some((t) => t.toLowerCase().includes(q));
       return inTitle || inContent || inTags;
     });
-  }, [entries, search, periodDays]);
+  }, [entries, search, periodDays, nowMs]);
 
   return (
     <div className="space-y-5 px-5 pt-4 pb-24">

@@ -86,7 +86,7 @@ export function ExamFormPage() {
   }, [id]);
 
   useEffect(() => {
-    void loadForm();
+    void Promise.resolve().then(() => loadForm());
   }, [loadForm]);
 
   function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {

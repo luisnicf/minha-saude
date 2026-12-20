@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { format, parseISO } from 'date-fns';
+import { ptBR } from 'date-fns/locale';
 import {
   AlertTriangle,
   Bell,
   CheckCircle2,
   Download,
   FileSpreadsheet,
+  KeyRound,
   Lock,
   Moon,
   Send,
@@ -18,10 +21,14 @@ import { db } from '../../core/database/connection';
 import { notificationService } from '../../core/notifications/notificationService';
 import { useAppLock } from '../../core/security/appLockProvider';
 import { isValidSixDigitPin } from '../../core/security/appLockService';
+import { nativeFileService } from '../../core/storage/nativeFileService';
 import { useTheme } from '../../shared/theme/ThemeProvider';
 import { nowIso } from '../../shared/utils/id';
 import { useProfile } from '../profile/ProfileProvider';
-import { backupService } from './backupService';
+import {
+  backupService,
+  type BackupInspectionResult,
+} from './backupService';
 
 interface NotificationPrefs {
   mood_reminder_enabled: number;
@@ -30,16 +37,32 @@ interface NotificationPrefs {
   sleep_reminder_time: string;
 }
 
+interface PendingImportState {
+  fileName: string;
+  rawJson: string;
+  wasEncrypted: boolean;
+  inspection: BackupInspectionResult;
+  restoreSecuritySettings: boolean;
+}
+
+interface PendingEncryptedPrompt {
+  fileName: string;
+  rawEnvelope: string;
+}
+
 export function SettingsPage() {
   const { theme, toggleTheme } = useTheme();
   const { refreshProfiles } = useProfile();
   const {
     settings: lockSettings,
+    biometricAvailable,
+    biometricUnavailableReason,
     configurePin,
     disablePin,
     toggleBiometric,
     updateAutoLockSeconds,
     lockNow,
+    refreshSecuritySettings,
   } = useAppLock();
   const isDark = theme === 'dark';
 
@@ -49,22 +72,32 @@ export function SettingsPage() {
     sleep_reminder_enabled: 0,
     sleep_reminder_time: '22:30',
   });
+  const [currentPinInput, setCurrentPinInput] = useState('');
   const [pinInput, setPinInput] = useState('');
   const [confirmPinInput, setConfirmPinInput] = useState('');
   const [savingPin, setSavingPin] = useState(false);
+
+  const [backupPassword, setBackupPassword] = useState('');
+  const [encryptedPrompt, setEncryptedPrompt] =
+    useState<PendingEncryptedPrompt | null>(null);
+  const [decryptPassword, setDecryptPassword] = useState('');
+  const [decrypting, setDecrypting] = useState(false);
+  const [decryptError, setDecryptError] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [pendingImport, setPendingImport] =
+    useState<PendingImportState | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const loadPrefs = useCallback(async () => {
-    setLoading(true);
+  const fetchPrefs = useCallback(async () => {
     try {
       const rows = await db.query<NotificationPrefs>(
         'SELECT mood_reminder_enabled, mood_reminder_time, sleep_reminder_enabled, sleep_reminder_time FROM notification_preferences WHERE id = 1;'
@@ -76,6 +109,13 @@ export function SettingsPage() {
           sleep_reminder_enabled: Number(rows[0].sleep_reminder_enabled ?? 0),
           sleep_reminder_time: rows[0].sleep_reminder_time || '22:30',
         });
+      } else {
+        setPrefs({
+          mood_reminder_enabled: 0,
+          mood_reminder_time: '20:00',
+          sleep_reminder_enabled: 0,
+          sleep_reminder_time: '22:30',
+        });
       }
     } catch (error) {
       console.error('Erro ao carregar preferências:', error);
@@ -85,8 +125,8 @@ export function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    void loadPrefs();
-  }, [loadPrefs]);
+    void Promise.resolve().then(() => fetchPrefs());
+  }, [fetchPrefs]);
 
   async function handleSavePrefs() {
     setSavingPrefs(true);
@@ -94,11 +134,16 @@ export function SettingsPage() {
     setErrorMessage(null);
     try {
       await db.run(
-        `UPDATE notification_preferences
-         SET mood_reminder_enabled = ?, mood_reminder_time = ?,
-             sleep_reminder_enabled = ?, sleep_reminder_time = ?,
-             updated_at = ?
-         WHERE id = 1;`,
+        `INSERT INTO notification_preferences (
+           id, mood_reminder_enabled, mood_reminder_time,
+           sleep_reminder_enabled, sleep_reminder_time, updated_at
+         ) VALUES (1, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           mood_reminder_enabled = excluded.mood_reminder_enabled,
+           mood_reminder_time = excluded.mood_reminder_time,
+           sleep_reminder_enabled = excluded.sleep_reminder_enabled,
+           sleep_reminder_time = excluded.sleep_reminder_time,
+           updated_at = excluded.updated_at;`,
         [
           prefs.mood_reminder_enabled ? 1 : 0,
           prefs.mood_reminder_time,
@@ -133,8 +178,13 @@ export function SettingsPage() {
     setStatusMessage(null);
     setErrorMessage(null);
 
+    if (lockSettings.hasPin && !isValidSixDigitPin(currentPinInput)) {
+      setErrorMessage('Informe seu PIN atual de 6 dígitos para alterá-lo.');
+      return;
+    }
+
     if (!isValidSixDigitPin(pinInput)) {
-      setErrorMessage('Digite um PIN com exatamente 6 números.');
+      setErrorMessage('Digite um novo PIN com exatamente 6 números.');
       return;
     }
     if (pinInput !== confirmPinInput) {
@@ -144,13 +194,21 @@ export function SettingsPage() {
 
     setSavingPin(true);
     try {
-      await configurePin(pinInput);
+      await configurePin(
+        pinInput,
+        lockSettings.hasPin ? currentPinInput : undefined
+      );
+      setCurrentPinInput('');
       setPinInput('');
       setConfirmPinInput('');
-      setStatusMessage('PIN de 6 dígitos configurado.');
+      setStatusMessage('PIN de 6 dígitos salvo com proteção PBKDF2.');
     } catch (error) {
       console.error('Erro ao configurar PIN:', error);
-      setErrorMessage('Não foi possível salvar o PIN.');
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível salvar o PIN.'
+      );
     } finally {
       setSavingPin(false);
     }
@@ -159,15 +217,50 @@ export function SettingsPage() {
   async function handleRemovePin() {
     setStatusMessage(null);
     setErrorMessage(null);
+
+    if (!isValidSixDigitPin(currentPinInput)) {
+      setErrorMessage(
+        'Informe seu PIN atual no campo acima para desativar o bloqueio.'
+      );
+      return;
+    }
+
     setSavingPin(true);
     try {
-      await disablePin();
+      await disablePin(currentPinInput);
+      setCurrentPinInput('');
+      setPinInput('');
+      setConfirmPinInput('');
       setStatusMessage('Bloqueio por PIN desativado.');
     } catch (error) {
       console.error('Erro ao desativar PIN:', error);
-      setErrorMessage('Não foi possível desativar o PIN.');
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível desativar o PIN.'
+      );
     } finally {
       setSavingPin(false);
+    }
+  }
+
+  async function handleToggleBiometric(checked: boolean) {
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      await toggleBiometric(checked);
+      setStatusMessage(
+        checked
+          ? 'Desbloqueio biométrico ativado.'
+          : 'Desbloqueio biométrico desativado.'
+      );
+    } catch (error) {
+      console.error('Erro ao alternar biometria:', error);
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Biometria indisponível neste dispositivo.'
+      );
     }
   }
 
@@ -176,7 +269,9 @@ export function SettingsPage() {
     setErrorMessage(null);
     const ok = await notificationService.sendTestNotification();
     if (ok) {
-      setStatusMessage('Notificação de teste agendada para 2 segundos no aparelho.');
+      setStatusMessage(
+        'Notificação de teste agendada para 2 segundos no aparelho.'
+      );
     } else {
       setStatusMessage(
         'Notificações nativas disponíveis no aplicativo Android (ou verifique permissão do sistema).'
@@ -187,37 +282,153 @@ export function SettingsPage() {
   async function handleExportBackup() {
     setStatusMessage(null);
     setErrorMessage(null);
+
+    const trimmedPwd = backupPassword.trim();
+    if (trimmedPwd.length > 0 && trimmedPwd.length < 6) {
+      setErrorMessage(
+        'A senha do backup criptografado deve ter pelo menos 6 caracteres (ou deixe em branco para exportar sem senha).'
+      );
+      return;
+    }
+
+    setExporting(true);
     try {
-      const jsonStr = await backupService.exportAllData();
-      const blob = new Blob([jsonStr], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
+      const jsonStr = await backupService.exportAllData({
+        password: trimmedPwd || undefined,
+      });
       const stamp = new Date().toISOString().slice(0, 10);
-      a.href = url;
-      a.download = `minha-saude-backup-${stamp}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      setStatusMessage('Backup JSON (v2) exportado com sucesso.');
+      const fileName = trimmedPwd
+        ? `minha-saude-backup-${stamp}.criptografado.json`
+        : `minha-saude-backup-${stamp}.json`;
+
+      const result = await nativeFileService.exportTextFile({
+        fileName,
+        content: jsonStr,
+        mimeType: 'application/json',
+        shareTitle: 'Backup Minha Saúde',
+        shareText: trimmedPwd
+          ? 'Backup local criptografado (AES-256) do Minha Saúde.'
+          : 'Arquivo de backup local do aplicativo Minha Saúde.',
+      });
+
+      setBackupPassword('');
+      setStatusMessage(
+        result.mode === 'native-share'
+          ? trimmedPwd
+            ? 'Backup criptografado gerado. Escolha onde salvar ou compartilhar.'
+            : 'Backup JSON gerado. Escolha onde salvar ou compartilhar.'
+          : trimmedPwd
+            ? 'Backup criptografado (AES-256) exportado com sucesso.'
+            : 'Backup JSON (v2) exportado com sucesso.'
+      );
     } catch (error) {
       console.error('Erro ao exportar backup:', error);
-      setErrorMessage('Falha ao exportar o backup.');
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Falha ao exportar o backup.'
+      );
+    } finally {
+      setExporting(false);
     }
   }
 
-  async function handleFileSelected(event: React.ChangeEvent<HTMLInputElement>) {
+  async function handleFileSelected(
+    event: React.ChangeEvent<HTMLInputElement>
+  ) {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
 
-    setImporting(true);
     setStatusMessage(null);
     setErrorMessage(null);
     try {
       const text = await file.text();
-      const res = await backupService.importAllData(text);
-      await Promise.all([loadPrefs(), refreshProfiles()]);
+      if (backupService.isEncryptedBackup(text)) {
+        setEncryptedPrompt({ fileName: file.name, rawEnvelope: text });
+        setDecryptPassword('');
+        setDecryptError(null);
+        return;
+      }
+
+      const inspection = await backupService.inspectBackupFile(text);
+      setPendingImport({
+        fileName: file.name,
+        rawJson: text,
+        wasEncrypted: false,
+        inspection,
+        restoreSecuritySettings: false,
+      });
+    } catch (error) {
+      console.error('Erro ao validar backup:', error);
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Arquivo de backup inválido ou incompatível.'
+      );
+    }
+  }
+
+  async function handleUnlockEncryptedBackup(
+    event: React.FormEvent<HTMLFormElement>
+  ) {
+    event.preventDefault();
+    if (!encryptedPrompt) return;
+    setDecryptError(null);
+
+    if (!decryptPassword.trim()) {
+      setDecryptError('Informe a senha do arquivo de backup.');
+      return;
+    }
+
+    setDecrypting(true);
+    try {
+      const decryptedJson = await backupService.decryptBackup(
+        encryptedPrompt.rawEnvelope,
+        decryptPassword.trim()
+      );
+      const inspection = await backupService.inspectBackupFile(decryptedJson);
+      setPendingImport({
+        fileName: encryptedPrompt.fileName,
+        rawJson: decryptedJson,
+        wasEncrypted: true,
+        inspection,
+        restoreSecuritySettings: false,
+      });
+      setEncryptedPrompt(null);
+      setDecryptPassword('');
+    } catch (error) {
+      console.error('Erro ao descriptografar backup:', error);
+      setDecryptError(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível descriptografar o backup.'
+      );
+    } finally {
+      setDecrypting(false);
+    }
+  }
+
+  async function handleConfirmImport() {
+    if (!pendingImport) return;
+    setImporting(true);
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      const res = await backupService.importAllData(pendingImport.rawJson, {
+        restoreSecuritySettings: pendingImport.restoreSecuritySettings,
+      });
+      const shouldPreserveUnlock = !pendingImport.restoreSecuritySettings;
+      setPendingImport(null);
+
+      await Promise.all([
+        fetchPrefs(),
+        refreshProfiles(),
+        refreshSecuritySettings({ preserveUnlock: shouldPreserveUnlock }),
+      ]);
+
       setStatusMessage(
-        `Backup restaurado: ${res.recordsCount} registros e ${res.filesCount} anexos.`
+        `Backup restaurado: ${res.recordsCount} registros e ${res.filesCount} anexos. Lembretes locais atualizados.`
       );
     } catch (error) {
       console.error('Erro ao restaurar backup:', error);
@@ -238,8 +449,14 @@ export function SettingsPage() {
     try {
       await backupService.clearAllData();
       setResetConfirmOpen(false);
-      await Promise.all([loadPrefs(), refreshProfiles()]);
-      setStatusMessage('Todos os registros locais foram removidos.');
+      await Promise.all([
+        fetchPrefs(),
+        refreshProfiles(),
+        refreshSecuritySettings({ preserveUnlock: true }),
+      ]);
+      setStatusMessage(
+        'Todos os registros locais foram removidos e as preferências padrão foram restauradas.'
+      );
     } catch (error) {
       console.error('Erro ao limpar dados:', error);
       setErrorMessage('Não foi possível concluir a limpeza de dados.');
@@ -258,7 +475,8 @@ export function SettingsPage() {
           Configurações
         </h1>
         <p className="text-sm text-on-surface-variant">
-          Tema, segurança por PIN, lembretes diários, backup local e resumo para consulta.
+          Tema, segurança por PIN, lembretes diários, backup criptografado e
+          resumo para consulta.
         </p>
       </header>
 
@@ -267,7 +485,10 @@ export function SettingsPage() {
           role="status"
           className="flex items-start gap-2.5 rounded-xl bg-tint-sage p-4 text-xs font-semibold text-success shadow-soft"
         >
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <CheckCircle2
+            className="mt-0.5 h-4 w-4 shrink-0"
+            aria-hidden="true"
+          />
           <span>{statusMessage}</span>
         </div>
       )}
@@ -277,7 +498,10 @@ export function SettingsPage() {
           role="alert"
           className="flex items-start gap-2.5 rounded-xl bg-tint-coral p-4 text-xs font-semibold text-coral shadow-soft"
         >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <AlertTriangle
+            className="mt-0.5 h-4 w-4 shrink-0"
+            aria-hidden="true"
+          />
           <span>{errorMessage}</span>
         </div>
       )}
@@ -328,7 +552,7 @@ export function SettingsPage() {
               </h2>
               <p className="text-xs text-on-surface-variant">
                 {lockSettings.hasPin
-                  ? 'PIN ativo neste aparelho'
+                  ? 'PIN ativo neste aparelho (protegido com PBKDF2)'
                   : 'Nenhum PIN configurado'}
               </p>
             </div>
@@ -347,13 +571,40 @@ export function SettingsPage() {
         </div>
 
         <form onSubmit={(e) => void handleSavePin(e)} className="space-y-3">
+          {lockSettings.hasPin && (
+            <div>
+              <label
+                htmlFor="settings-pin-current"
+                className="block text-xs font-semibold text-on-surface"
+              >
+                PIN atual (obrigatório para alterar ou desativar)
+              </label>
+              <input
+                id="settings-pin-current"
+                type="password"
+                inputMode="numeric"
+                maxLength={6}
+                value={currentPinInput}
+                onChange={(e) =>
+                  setCurrentPinInput(
+                    e.target.value.replace(/\D/g, '').slice(0, 6)
+                  )
+                }
+                placeholder="Digite o PIN atual"
+                className="mt-1 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm font-tabular text-on-surface"
+              />
+            </div>
+          )}
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label
                 htmlFor="settings-pin"
                 className="block text-xs font-semibold text-on-surface"
               >
-                {lockSettings.hasPin ? 'Novo PIN (6 dígitos)' : 'Criar PIN (6 dígitos)'}
+                {lockSettings.hasPin
+                  ? 'Novo PIN (6 dígitos)'
+                  : 'Criar PIN (6 dígitos)'}
               </label>
               <input
                 id="settings-pin"
@@ -375,7 +626,7 @@ export function SettingsPage() {
                 htmlFor="settings-pin-confirm"
                 className="block text-xs font-semibold text-on-surface"
               >
-                Confirmar PIN
+                Confirmar novo PIN
               </label>
               <input
                 id="settings-pin-confirm"
@@ -419,15 +670,27 @@ export function SettingsPage() {
 
         {lockSettings.hasPin && (
           <div className="space-y-3 border-t border-outline-variant/40 pt-3">
-            <label className="flex min-h-[44px] items-center justify-between gap-3 rounded-lg bg-surface-container px-3.5 py-2 text-xs font-semibold text-on-surface">
-              <span>Permitir desbloqueio biométrico (quando disponível)</span>
-              <input
-                type="checkbox"
-                checked={lockSettings.biometricEnabled}
-                onChange={(e) => void toggleBiometric(e.target.checked)}
-                className="h-4 w-4 rounded accent-primary"
-              />
-            </label>
+            {biometricAvailable ? (
+              <label className="flex min-h-[44px] items-center justify-between gap-3 rounded-lg bg-surface-container px-3.5 py-2 text-xs font-semibold text-on-surface">
+                <span>Permitir desbloqueio biométrico</span>
+                <input
+                  type="checkbox"
+                  checked={lockSettings.biometricEnabled}
+                  onChange={(e) => void handleToggleBiometric(e.target.checked)}
+                  className="h-4 w-4 rounded accent-primary"
+                />
+              </label>
+            ) : (
+              <div className="rounded-lg bg-surface-container px-3.5 py-2.5 text-xs text-on-surface-variant">
+                <p className="font-semibold text-on-surface">
+                  Biometria indisponível
+                </p>
+                <p className="mt-0.5">
+                  {biometricUnavailableReason ??
+                    'O desbloqueio por biometria não está disponível neste ambiente. Utilize o PIN de 6 dígitos.'}
+                </p>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3">
               <label
@@ -495,7 +758,10 @@ export function SettingsPage() {
                 type="time"
                 value={prefs.mood_reminder_time}
                 onChange={(e) =>
-                  setPrefs((p) => ({ ...p, mood_reminder_time: e.target.value }))
+                  setPrefs((p) => ({
+                    ...p,
+                    mood_reminder_time: e.target.value,
+                  }))
                 }
                 aria-label="Horário do lembrete de humor"
                 className="min-h-[44px] rounded-full border border-outline-variant bg-surface-container-lowest px-3 py-1.5 text-xs font-tabular text-on-surface"
@@ -522,7 +788,10 @@ export function SettingsPage() {
                 type="time"
                 value={prefs.sleep_reminder_time}
                 onChange={(e) =>
-                  setPrefs((p) => ({ ...p, sleep_reminder_time: e.target.value }))
+                  setPrefs((p) => ({
+                    ...p,
+                    sleep_reminder_time: e.target.value,
+                  }))
                 }
                 aria-label="Horário do lembrete de sono"
                 className="min-h-[44px] rounded-full border border-outline-variant bg-surface-container-lowest px-3 py-1.5 text-xs font-tabular text-on-surface"
@@ -566,7 +835,7 @@ export function SettingsPage() {
               Resumo para consulta
             </h2>
             <p className="text-xs text-on-surface-variant">
-              Gere um panorama imprimível ou em PDF com seus registros recentes.
+              Gere e compartilhe um panorama em PDF com seus registros recentes.
             </p>
           </div>
         </div>
@@ -588,17 +857,44 @@ export function SettingsPage() {
           Backup e restauração local
         </h2>
         <p className="text-xs leading-relaxed text-on-surface-variant">
-          Exporte seus perfis, registros e anexos em arquivo JSON ou restaure um backup anterior (v1 ou v2).
+          Exporte seus perfis, registros e anexos em JSON ou proteja o arquivo
+          com criptografia AES-256 por senha. Aceita restauração de backups v1,
+          v2 e criptografados.
         </p>
+
+        <div>
+          <label
+            htmlFor="backup-export-password"
+            className="flex items-center gap-1.5 text-xs font-semibold text-on-surface"
+          >
+            <KeyRound className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            <span>Senha para criptografar backup (opcional, mín. 6 chars)</span>
+          </label>
+          <input
+            id="backup-export-password"
+            type="password"
+            value={backupPassword}
+            onChange={(e) => setBackupPassword(e.target.value)}
+            placeholder="Deixe vazio para JSON padrão"
+            className="mt-1 min-h-[44px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-xs text-on-surface placeholder:text-on-surface-variant"
+          />
+        </div>
 
         <div className="flex flex-wrap gap-2.5">
           <button
             type="button"
+            disabled={exporting}
             onClick={() => void handleExportBackup()}
-            className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-container"
+            className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-container disabled:opacity-60"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
-            <span>Exportar backup JSON</span>
+            <span>
+              {exporting
+                ? 'Exportando...'
+                : backupPassword.trim()
+                  ? 'Exportar backup criptografado'
+                  : 'Exportar backup JSON'}
+            </span>
           </button>
 
           <button
@@ -630,7 +926,8 @@ export function SettingsPage() {
           Limpar dados do aplicativo
         </h2>
         <p className="text-xs leading-relaxed text-on-surface-variant">
-          Remove permanentemente os registros e anexos armazenados localmente neste dispositivo. Recomenda-se exportar um backup antes.
+          Remove permanentemente os registros e anexos armazenados localmente
+          neste dispositivo. Recomenda-se exportar um backup antes.
         </p>
         <button
           type="button"
@@ -642,6 +939,192 @@ export function SettingsPage() {
         </button>
       </section>
 
+      {/* Modal de senha para backup criptografado */}
+      {encryptedPrompt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="decrypt-backup-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
+        >
+          <form
+            onSubmit={(e) => void handleUnlockEncryptedBackup(e)}
+            className="w-full max-w-sm space-y-4 rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated"
+          >
+            <div>
+              <h2
+                id="decrypt-backup-title"
+                className="font-display text-lg text-on-surface"
+              >
+                Backup protegido por senha
+              </h2>
+              <p className="mt-1 text-xs text-on-surface-variant">
+                Digite a senha usada ao exportar{' '}
+                <strong className="text-on-surface">
+                  {encryptedPrompt.fileName}
+                </strong>
+                .
+              </p>
+            </div>
+
+            {decryptError && (
+              <p
+                role="alert"
+                className="rounded-lg bg-tint-coral p-2.5 text-xs font-semibold text-coral"
+              >
+                {decryptError}
+              </p>
+            )}
+
+            <div>
+              <label
+                htmlFor="backup-decrypt-password"
+                className="block text-xs font-semibold text-on-surface"
+              >
+                Senha do backup
+              </label>
+              <input
+                id="backup-decrypt-password"
+                type="password"
+                value={decryptPassword}
+                onChange={(e) => setDecryptPassword(e.target.value)}
+                required
+                className="mt-1 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-low px-3.5 text-sm text-on-surface"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={decrypting}
+                onClick={() => setEncryptedPrompt(null)}
+                className="min-h-[44px] rounded-full bg-surface-container px-4 py-2 text-sm font-semibold text-on-surface"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={decrypting}
+                className="min-h-[44px] rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+              >
+                {decrypting ? 'Validando...' : 'Desbloquear'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal de confirmação de restauração de backup */}
+      {pendingImport && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="restore-backup-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+            <div>
+              <h2
+                id="restore-backup-title"
+                className="font-display text-lg text-on-surface"
+              >
+                Restaurar backup?
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-on-surface-variant">
+                Os dados locais atuais serão substituídos pelo arquivo{' '}
+                <strong className="text-on-surface">
+                  {pendingImport.fileName}
+                </strong>
+                {pendingImport.wasEncrypted ? ' (descriptografado)' : ''}. Esta
+                ação não pode ser desfeita.
+              </p>
+            </div>
+
+            <div className="space-y-1 rounded-lg bg-surface-container p-3 text-xs text-on-surface-variant font-tabular">
+              <p>
+                Versão do backup:{' '}
+                <strong className="text-on-surface">
+                  v{pendingImport.inspection.schemaVersion}
+                </strong>
+              </p>
+              {pendingImport.inspection.exportedAt && (
+                <p>
+                  Exportado em:{' '}
+                  <strong className="text-on-surface">
+                    {format(
+                      parseISO(pendingImport.inspection.exportedAt),
+                      "dd/MM/yyyy 'às' HH:mm",
+                      { locale: ptBR }
+                    )}
+                  </strong>
+                </p>
+              )}
+              <p>
+                Conteúdo:{' '}
+                <strong className="text-on-surface">
+                  {pendingImport.inspection.profilesCount} perfil(is) •{' '}
+                  {pendingImport.inspection.recordsCount} registros •{' '}
+                  {pendingImport.inspection.filesCount} anexo(s)
+                </strong>
+              </p>
+            </div>
+
+            <div className="space-y-2 rounded-lg bg-surface-container-low p-3 text-xs text-on-surface-variant">
+              <p className="font-semibold text-on-surface">
+                Segurança e bloqueio por PIN
+              </p>
+              <p>
+                Por padrão, o PIN e as configurações de bloqueio atuais deste
+                aparelho serão mantidos.
+              </p>
+              {pendingImport.inspection.backupHasPin && (
+                <label className="flex min-h-[40px] items-start gap-2.5 pt-1 text-xs font-medium text-on-surface">
+                  <input
+                    type="checkbox"
+                    checked={pendingImport.restoreSecuritySettings}
+                    onChange={(e) =>
+                      setPendingImport((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              restoreSecuritySettings: e.target.checked,
+                            }
+                          : null
+                      )
+                    }
+                    className="mt-0.5 h-4 w-4 rounded accent-primary"
+                  />
+                  <span>
+                    Substituir meu bloqueio atual pelo PIN salvo neste backup
+                    (o aplicativo será bloqueado após restaurar)
+                  </span>
+                </label>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => setPendingImport(null)}
+                className="min-h-[44px] rounded-full bg-surface-container px-4 py-2 text-sm font-semibold text-on-surface"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => void handleConfirmImport()}
+                className="min-h-[44px] rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+              >
+                {importing ? 'Restaurando...' : 'Confirmar restauração'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de confirmação de limpeza total */}
       {resetConfirmOpen && (
         <div
           role="dialog"
@@ -650,11 +1133,15 @@ export function SettingsPage() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
         >
           <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
-            <h2 id="reset-data-title" className="font-display text-lg text-on-surface">
+            <h2
+              id="reset-data-title"
+              className="font-display text-lg text-on-surface"
+            >
               Limpar todos os dados?
             </h2>
             <p className="mt-1.5 text-sm text-on-surface-variant">
-              Essa ação apaga consultas, medicamentos, exames, anexos, humor, sono, diário e medidas físicas locais.
+              Essa ação apaga consultas, medicamentos, exames, anexos, humor,
+              sono, diário, medidas físicas, PIN e cancela lembretes locais.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button
@@ -679,4 +1166,4 @@ export function SettingsPage() {
       )}
     </div>
   );
-} 
+}

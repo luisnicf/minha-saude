@@ -1,4 +1,5 @@
 import { db } from '../../core/database/connection';
+import { notificationService } from '../../core/notifications/notificationService';
 import { generateId, nowIso } from '../../shared/utils/id';
 import { profilesRepository } from '../profile/repository';
 import type {
@@ -62,6 +63,38 @@ export const appointmentsRepository = {
     return doctor;
   },
 
+  async updateDoctor(
+    id: string,
+    data: {
+      name: string;
+      specialty?: string;
+      phone?: string;
+      notes?: string;
+    }
+  ): Promise<void> {
+    await db.run(
+      `UPDATE doctors
+       SET name = ?, specialty = ?, phone = ?, notes = ?, updated_at = ?
+       WHERE id = ? AND deleted_at IS NULL;`,
+      [
+        data.name.trim(),
+        data.specialty?.trim() || null,
+        data.phone?.trim() || null,
+        data.notes?.trim() || null,
+        nowIso(),
+        id,
+      ]
+    );
+  },
+
+  async deleteDoctor(id: string): Promise<void> {
+    const now = nowIso();
+    await db.run(
+      'UPDATE doctors SET deleted_at = ?, updated_at = ? WHERE id = ?;',
+      [now, now, id]
+    );
+  },
+
   // --- ESTABELECIMENTOS ---
   async listLocations(profileId?: string): Promise<Location[]> {
     const activeProfileId = await resolveProfileId(profileId);
@@ -107,6 +140,38 @@ export const appointmentsRepository = {
     );
 
     return location;
+  },
+
+  async updateLocation(
+    id: string,
+    data: {
+      name: string;
+      type: LocationType;
+      address?: string;
+      phone?: string;
+    }
+  ): Promise<void> {
+    await db.run(
+      `UPDATE locations
+       SET name = ?, type = ?, address = ?, phone = ?, updated_at = ?
+       WHERE id = ? AND deleted_at IS NULL;`,
+      [
+        data.name.trim(),
+        data.type,
+        data.address?.trim() || null,
+        data.phone?.trim() || null,
+        nowIso(),
+        id,
+      ]
+    );
+  },
+
+  async deleteLocation(id: string): Promise<void> {
+    const now = nowIso();
+    await db.run(
+      'UPDATE locations SET deleted_at = ?, updated_at = ? WHERE id = ?;',
+      [now, now, id]
+    );
   },
 
   // --- CONSULTAS ---
@@ -233,6 +298,16 @@ export const appointmentsRepository = {
       ]
     );
 
+    const detailed = await this.getAppointmentById(appointment.id);
+    await notificationService.scheduleAppointmentReminder({
+      id: appointment.id,
+      title: appointment.title,
+      date_time: appointment.date_time,
+      reminder_minutes: appointment.reminder_minutes,
+      status: appointment.status,
+      location_name: detailed?.location_name ?? null,
+    });
+
     return appointment;
   },
 
@@ -280,6 +355,20 @@ export const appointmentsRepository = {
         id,
       ]
     );
+
+    const detailed = await this.getAppointmentById(id);
+    if (detailed) {
+      await notificationService.scheduleAppointmentReminder({
+        id: detailed.id,
+        title: detailed.title,
+        date_time: detailed.date_time,
+        reminder_minutes: detailed.reminder_minutes,
+        status: detailed.status,
+        location_name: detailed.location_name ?? null,
+      });
+    } else {
+      await notificationService.cancelAppointmentReminder(id);
+    }
   },
 
   async updateStatus(id: string, status: AppointmentStatus): Promise<void> {
@@ -287,6 +376,22 @@ export const appointmentsRepository = {
       'UPDATE appointments SET status = ?, updated_at = ? WHERE id = ?;',
       [status, nowIso(), id]
     );
+
+    if (status === 'agendada') {
+      const detailed = await this.getAppointmentById(id);
+      if (detailed) {
+        await notificationService.scheduleAppointmentReminder({
+          id: detailed.id,
+          title: detailed.title,
+          date_time: detailed.date_time,
+          reminder_minutes: detailed.reminder_minutes,
+          status: detailed.status,
+          location_name: detailed.location_name ?? null,
+        });
+      }
+    } else {
+      await notificationService.cancelAppointmentReminder(id);
+    }
   },
 
   async deleteAppointment(id: string): Promise<void> {
@@ -295,6 +400,7 @@ export const appointmentsRepository = {
       'UPDATE appointments SET deleted_at = ?, updated_at = ? WHERE id = ?;',
       [now, now, id]
     );
+    await notificationService.cancelAppointmentReminder(id);
   },
 
   async softDeleteAppointment(id: string): Promise<void> {

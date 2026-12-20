@@ -51,8 +51,10 @@ export function SleepPage() {
     }
   }, []);
 
+  const [nowMs] = useState(() => Date.now());
+
   useEffect(() => {
-    void loadData();
+    void Promise.resolve().then(() => loadData());
   }, [loadData]);
 
   async function handleConfirmDelete() {
@@ -70,7 +72,7 @@ export function SleepPage() {
   }
 
   const stats7d = useMemo(() => {
-    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const cutoff = nowMs - 7 * 24 * 60 * 60 * 1000;
     const recent = entries.filter(
       (e) => new Date(e.sleep_end).getTime() >= cutoff
     );
@@ -78,10 +80,10 @@ export function SleepPage() {
       duration: averageMinutes(recent),
       quality: averageQuality(recent),
     };
-  }, [entries]);
+  }, [entries, nowMs]);
 
   const stats30d = useMemo(() => {
-    const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const cutoff = nowMs - 30 * 24 * 60 * 60 * 1000;
     const recent = entries.filter(
       (e) => new Date(e.sleep_end).getTime() >= cutoff
     );
@@ -89,13 +91,13 @@ export function SleepPage() {
       duration: averageMinutes(recent),
       quality: averageQuality(recent),
     };
-  }, [entries]);
+  }, [entries, nowMs]);
 
   const filteredEntries = useMemo(() => {
     if (periodDays === 'all') return entries;
-    const cutoff = Date.now() - Number(periodDays) * 24 * 60 * 60 * 1000;
+    const cutoff = nowMs - Number(periodDays) * 24 * 60 * 60 * 1000;
     return entries.filter((e) => new Date(e.sleep_end).getTime() >= cutoff);
-  }, [entries, periodDays]);
+  }, [entries, periodDays, nowMs]);
 
   const sleepMoodPairs = useMemo(() => {
     return filteredEntries.slice(0, 5).map((sleep) => {

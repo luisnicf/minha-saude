@@ -1,5 +1,13 @@
 import { db } from '../../core/database/connection';
 import { DEFAULT_PROFILE_ID } from '../../core/database/migrations';
+import { notificationService } from '../../core/notifications/notificationService';
+import { rescheduleAllNotifications } from '../../core/notifications/notificationSync';
+import { SECURITY_SETTING_KEYS } from '../../core/security/appLockService';
+import {
+  decryptBackupPayload,
+  encryptBackupPayload,
+  isEncryptedBackupEnvelope,
+} from '../../core/security/backupCrypto';
 import { attachmentStorage } from '../../core/storage/attachmentStorage';
 
 const PROFILE_TABLES = ['profiles', 'profile_modules'] as const;
@@ -32,6 +40,8 @@ const BACKUP_TABLES_V1 = [...DOMAIN_TABLES, ...SYSTEM_TABLES] as const;
 
 type TableNameV2 = (typeof BACKUP_TABLES_V2)[number];
 
+const SECURITY_KEY_SET = new Set<string>(SECURITY_SETTING_KEYS);
+
 interface AttachmentBlobBackup {
   mimeType: string;
   base64: string;
@@ -45,6 +55,29 @@ export interface BackupPayload {
   attachmentBlobs: Record<string, AttachmentBlobBackup>;
 }
 
+export interface BackupInspectionResult {
+  schemaVersion: number;
+  exportedAt: string | null;
+  profilesCount: number;
+  recordsCount: number;
+  filesCount: number;
+  backupHasPin: boolean;
+}
+
+export interface ImportBackupOptions {
+  restoreSecuritySettings?: boolean;
+}
+
+interface ValidatedBackupData {
+  schemaVersion: number;
+  exportedAt: string | null;
+  normalizedTables: Record<TableNameV2, Record<string, unknown>[]>;
+  validBlobs: Record<string, AttachmentBlobBackup>;
+  attachmentMeta: Map<string, string>;
+  backupHasPin: boolean;
+  totalRecords: number;
+}
+
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   const chunkSize = 8192;
@@ -56,7 +89,11 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-function base64ToFile(base64: string, fileName: string, mimeType: string): File {
+function base64ToFile(
+  base64: string,
+  fileName: string,
+  mimeType: string
+): File {
   const binary = atob(base64);
   const len = binary.length;
   const bytes = new Uint8Array(len);
@@ -66,8 +103,229 @@ function base64ToFile(base64: string, fileName: string, mimeType: string): File 
   return new File([bytes], fileName, { type: mimeType });
 }
 
+/**
+ * Ordena consultas garantindo que consultas-pai sejam inseridas antes de retornos
+ * vinculados via parent_appointment_id.
+ */
+export function sortAppointmentsTopologically(
+  rows: Record<string, unknown>[]
+): Record<string, unknown>[] {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const row of rows) {
+    if (typeof row.id === 'string') {
+      byId.set(row.id, row);
+    }
+  }
+
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  const ordered: Record<string, unknown>[] = [];
+
+  function visit(row: Record<string, unknown>) {
+    const id = typeof row.id === 'string' ? row.id : '';
+    if (id && visited.has(id)) return;
+    if (id && visiting.has(id)) {
+      // Evita loop em ciclos anômalos; PRAGMA defer_foreign_keys resolve no commit
+      return;
+    }
+
+    if (id) visiting.add(id);
+    const parentId =
+      typeof row.parent_appointment_id === 'string'
+        ? row.parent_appointment_id
+        : null;
+    if (parentId && parentId !== id && byId.has(parentId)) {
+      visit(byId.get(parentId)!);
+    }
+    if (id) {
+      visiting.delete(id);
+      visited.add(id);
+    }
+    ordered.push(row);
+  }
+
+  for (const row of rows) {
+    visit(row);
+  }
+
+  return ordered;
+}
+
+async function validateAndNormalizeBackup(
+  rawJson: string
+): Promise<ValidatedBackupData> {
+  let parsed: Partial<BackupPayload>;
+  try {
+    parsed = JSON.parse(rawJson) as Partial<BackupPayload>;
+  } catch {
+    throw new Error('O arquivo não contém JSON válido.');
+  }
+
+  const version = parsed.schemaVersion;
+  if (
+    parsed.app !== 'Minha Saude' ||
+    (version !== 1 && version !== 2) ||
+    !parsed.tables ||
+    typeof parsed.tables !== 'object' ||
+    Array.isArray(parsed.tables)
+  ) {
+    throw new Error('Arquivo de backup inválido ou incompatível.');
+  }
+
+  const expectedTables = version === 2 ? BACKUP_TABLES_V2 : BACKUP_TABLES_V1;
+  const normalizedTables = {} as Record<
+    TableNameV2,
+    Record<string, unknown>[]
+  >;
+
+  for (const table of expectedTables) {
+    const rows = parsed.tables[table];
+    if (!Array.isArray(rows)) {
+      throw new Error(`Backup incompleto: tabela ${table} ausente.`);
+    }
+    normalizedTables[table] = rows.map((row) => {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        throw new Error(`Registro inválido na tabela ${table}.`);
+      }
+      return { ...(row as Record<string, unknown>) };
+    });
+  }
+
+  const now = new Date().toISOString();
+
+  // Retrocompatibilidade com schemaVersion 1 ou backup sem perfis
+  if (version === 1 || normalizedTables.profiles.length === 0) {
+    normalizedTables.profiles = [
+      {
+        id: DEFAULT_PROFILE_ID,
+        name: 'Meu perfil',
+        relationship_label: 'Titular',
+        avatar_accent: 'sage',
+        is_primary: 1,
+        created_at: now,
+        updated_at: now,
+        deleted_at: null,
+      },
+    ];
+    if (version === 1) {
+      normalizedTables.profile_modules = [];
+    }
+  }
+
+  const fallbackProfileId = String(
+    normalizedTables.profiles[0]?.id ?? DEFAULT_PROFILE_ID
+  );
+
+  for (const domainTable of DOMAIN_TABLES) {
+    normalizedTables[domainTable] = normalizedTables[domainTable].map(
+      (row) => ({
+        ...row,
+        profile_id: row.profile_id ?? fallbackProfileId,
+      })
+    );
+  }
+
+  // Garante existência da linha singleton notification_preferences (id = 1)
+  if (normalizedTables.notification_preferences.length === 0) {
+    normalizedTables.notification_preferences = [
+      {
+        id: 1,
+        mood_reminder_enabled: 0,
+        mood_reminder_time: '20:00',
+        sleep_reminder_enabled: 0,
+        sleep_reminder_time: '22:30',
+        updated_at: now,
+      },
+    ];
+  }
+
+  // Ordena consultas respeitando parent_appointment_id
+  normalizedTables.appointments = sortAppointmentsTopologically(
+    normalizedTables.appointments
+  );
+
+  const blobs = parsed.attachmentBlobs ?? {};
+  if (typeof blobs !== 'object' || Array.isArray(blobs)) {
+    throw new Error('Lista de anexos inválida.');
+  }
+
+  const validBlobs: Record<string, AttachmentBlobBackup> = {};
+  for (const [storageKey, value] of Object.entries(blobs)) {
+    if (
+      !storageKey ||
+      !value ||
+      typeof value.base64 !== 'string' ||
+      typeof value.mimeType !== 'string' ||
+      !/^[A-Za-z0-9+/]*={0,2}$/.test(value.base64) ||
+      value.base64.length % 4 !== 0
+    ) {
+      throw new Error('Um dos anexos do backup está inválido.');
+    }
+    validBlobs[storageKey] = value;
+  }
+
+  // Valida nomes de colunas contra o esquema instalado
+  for (const table of BACKUP_TABLES_V2) {
+    const columns = await db.query<{ name: string }>(
+      `PRAGMA table_info(${table});`
+    );
+    if (columns.length === 0) {
+      throw new Error(`Tabela local não encontrada: ${table}.`);
+    }
+    const allowed = new Set(columns.map((column) => column.name));
+    for (const row of normalizedTables[table]) {
+      const keys = Object.keys(row);
+      if (keys.length === 0 || keys.some((key) => !allowed.has(key))) {
+        throw new Error(`Estrutura incompatível na tabela ${table}.`);
+      }
+    }
+  }
+
+  const attachmentMeta = new Map<string, string>();
+  for (const row of normalizedTables.attachments) {
+    if (row.file_path) {
+      attachmentMeta.set(
+        String(row.file_path),
+        String(row.file_name ?? 'anexo')
+      );
+    }
+  }
+  for (const storageKey of Object.keys(validBlobs)) {
+    if (!attachmentMeta.has(storageKey)) {
+      throw new Error('O backup contém um anexo sem registro correspondente.');
+    }
+  }
+
+  const backupHasPin = normalizedTables.app_settings.some(
+    (row) => row.key === 'security_pin_hash' && Boolean(row.value)
+  );
+
+  let totalRecords = 0;
+  for (const table of BACKUP_TABLES_V2) {
+    totalRecords += normalizedTables[table].length;
+  }
+
+  return {
+    schemaVersion: version,
+    exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null,
+    normalizedTables,
+    validBlobs,
+    attachmentMeta,
+    backupHasPin,
+    totalRecords,
+  };
+}
+
 export const backupService = {
-  async exportAllData(): Promise<string> {
+  isEncryptedBackup(rawJson: string): boolean {
+    return isEncryptedBackupEnvelope(rawJson);
+  },
+
+  async decryptBackup(rawJson: string, password: string): Promise<string> {
+    return decryptBackupPayload(rawJson, password);
+  },
+
+  async exportAllData(options?: { password?: string }): Promise<string> {
     const tables = {} as Record<TableNameV2, Record<string, unknown>[]>;
 
     for (const table of BACKUP_TABLES_V2) {
@@ -103,150 +361,76 @@ export const backupService = {
       attachmentBlobs,
     };
 
-    return JSON.stringify(payload, null, 2);
+    const json = JSON.stringify(payload, null, 2);
+    const trimmedPassword = options?.password?.trim();
+    if (trimmedPassword) {
+      return encryptBackupPayload(json, trimmedPassword);
+    }
+    return json;
+  },
+
+  async inspectBackupFile(rawJson: string): Promise<BackupInspectionResult> {
+    const validated = await validateAndNormalizeBackup(rawJson);
+    return {
+      schemaVersion: validated.schemaVersion,
+      exportedAt: validated.exportedAt,
+      profilesCount: validated.normalizedTables.profiles.filter(
+        (p) => !p.deleted_at
+      ).length,
+      recordsCount: validated.totalRecords,
+      filesCount: Object.keys(validated.validBlobs).length,
+      backupHasPin: validated.backupHasPin,
+    };
   },
 
   async importAllData(
-    rawJson: string
+    rawJson: string,
+    options: ImportBackupOptions = {}
   ): Promise<{ recordsCount: number; filesCount: number }> {
-    let parsed: Partial<BackupPayload>;
-    try {
-      parsed = JSON.parse(rawJson) as Partial<BackupPayload>;
-    } catch {
-      throw new Error('O arquivo não contém JSON válido.');
-    }
+    const restoreSecuritySettings = options.restoreSecuritySettings === true;
+    const validated = await validateAndNormalizeBackup(rawJson);
+    const { normalizedTables, validBlobs, attachmentMeta } = validated;
 
-    const version = parsed.schemaVersion;
-    if (
-      parsed.app !== 'Minha Saude' ||
-      (version !== 1 && version !== 2) ||
-      !parsed.tables ||
-      typeof parsed.tables !== 'object' ||
-      Array.isArray(parsed.tables)
-    ) {
-      throw new Error('Arquivo de backup inválido ou incompatível.');
-    }
+    // Preserva as configurações locais de segurança (PIN/biometria/auto-bloqueio)
+    // a menos que o usuário autorize explicitamente substituí-las.
+    const currentSecurityRows = restoreSecuritySettings
+      ? []
+      : await db.query<Record<string, unknown>>(
+          `SELECT key, value, updated_at FROM app_settings
+           WHERE key IN (${SECURITY_SETTING_KEYS.map(() => '?').join(', ')});`,
+          [...SECURITY_SETTING_KEYS]
+        );
 
-    const expectedTables =
-      version === 2 ? BACKUP_TABLES_V2 : BACKUP_TABLES_V1;
-
-    const normalizedTables = {} as Record<
-      TableNameV2,
-      Record<string, unknown>[]
-    >;
-
-    for (const table of expectedTables) {
-      const rows = parsed.tables[table];
-      if (!Array.isArray(rows)) {
-        throw new Error(`Backup incompleto: tabela ${table} ausente.`);
-      }
-      normalizedTables[table] = rows.map((row) => {
-        if (!row || typeof row !== 'object' || Array.isArray(row)) {
-          throw new Error(`Registro inválido na tabela ${table}.`);
-        }
-        return { ...(row as Record<string, unknown>) };
-      });
-    }
-
-    // Retrocompatibilidade com backups schemaVersion 1:
-    // cria o perfil titular padrão e vincula todos os registros importados a ele.
-    if (version === 1) {
-      const now = new Date().toISOString();
-      normalizedTables.profiles = [
-        {
-          id: DEFAULT_PROFILE_ID,
-          name: 'Meu perfil',
-          relationship_label: 'Titular',
-          avatar_accent: 'sage',
-          is_primary: 1,
-          created_at: now,
-          updated_at: now,
-          deleted_at: null,
-        },
-      ];
-      normalizedTables.profile_modules = [];
-    } else if (normalizedTables.profiles.length === 0) {
-      const now = new Date().toISOString();
-      normalizedTables.profiles = [
-        {
-          id: DEFAULT_PROFILE_ID,
-          name: 'Meu perfil',
-          relationship_label: 'Titular',
-          avatar_accent: 'sage',
-          is_primary: 1,
-          created_at: now,
-          updated_at: now,
-          deleted_at: null,
-        },
-      ];
-    }
-
-    const fallbackProfileId = String(
-      normalizedTables.profiles[0]?.id ?? DEFAULT_PROFILE_ID
+    const backupNonSecuritySettings = normalizedTables.app_settings.filter(
+      (row) => !SECURITY_KEY_SET.has(String(row.key ?? ''))
     );
 
-    for (const domainTable of DOMAIN_TABLES) {
-      normalizedTables[domainTable] = normalizedTables[domainTable].map(
-        (row) => ({
-          ...row,
-          profile_id: row.profile_id ?? fallbackProfileId,
-        })
-      );
-    }
+    const finalAppSettings = restoreSecuritySettings
+      ? normalizedTables.app_settings
+      : [...backupNonSecuritySettings, ...currentSecurityRows];
 
-    const blobs = parsed.attachmentBlobs ?? {};
-    if (typeof blobs !== 'object' || Array.isArray(blobs)) {
-      throw new Error('Lista de anexos inválida.');
-    }
+    const tablesToWrite: Record<TableNameV2, Record<string, unknown>[]> = {
+      ...normalizedTables,
+      app_settings: finalAppSettings,
+    };
 
-    const validBlobs: Record<string, AttachmentBlobBackup> = {};
-    for (const [storageKey, value] of Object.entries(blobs)) {
+    // Garante que active_profile_id aponte para um perfil existente no backup
+    const validProfileIds = new Set(
+      tablesToWrite.profiles
+        .filter((p) => !p.deleted_at)
+        .map((p) => String(p.id))
+    );
+    const firstValidProfileId =
+      Array.from(validProfileIds)[0] ?? DEFAULT_PROFILE_ID;
+    tablesToWrite.app_settings = tablesToWrite.app_settings.map((row) => {
       if (
-        !storageKey ||
-        !value ||
-        typeof value.base64 !== 'string' ||
-        typeof value.mimeType !== 'string' ||
-        !/^[A-Za-z0-9+/]*={0,2}$/.test(value.base64) ||
-        value.base64.length % 4 !== 0
+        row.key === 'active_profile_id' &&
+        !validProfileIds.has(String(row.value ?? ''))
       ) {
-        throw new Error('Um dos anexos do backup está inválido.');
+        return { ...row, value: firstValidProfileId };
       }
-      validBlobs[storageKey] = value;
-    }
-
-    // Confere nomes de colunas contra o esquema instalado.
-    const tableColumns = new Map<string, Set<string>>();
-    for (const table of BACKUP_TABLES_V2) {
-      const columns = await db.query<{ name: string }>(
-        `PRAGMA table_info(${table});`
-      );
-      tableColumns.set(table, new Set(columns.map((column) => column.name)));
-      if (columns.length === 0) {
-        throw new Error(`Tabela local não encontrada: ${table}.`);
-      }
-      for (const row of normalizedTables[table]) {
-        const allowed = tableColumns.get(table)!;
-        const keys = Object.keys(row);
-        if (keys.length === 0 || keys.some((key) => !allowed.has(key))) {
-          throw new Error(`Estrutura incompatível na tabela ${table}.`);
-        }
-      }
-    }
-
-    const attachmentMeta = new Map<string, string>();
-    for (const row of normalizedTables.attachments) {
-      if (row.file_path) {
-        attachmentMeta.set(
-          String(row.file_path),
-          String(row.file_name ?? 'anexo')
-        );
-      }
-    }
-    for (const storageKey of Object.keys(validBlobs)) {
-      if (!attachmentMeta.has(storageKey)) {
-        throw new Error('O backup contém um anexo sem registro correspondente.');
-      }
-    }
+      return row;
+    });
 
     const currentAttachments = await db.query<{
       file_path: string;
@@ -291,12 +475,16 @@ export const backupService = {
 
       let recordsCount = 0;
       await db.transaction(async () => {
+        // Adia validação de FKs até o COMMIT, protegendo autorreferências
+        // (ex.: appointments.parent_appointment_id) sem desativar integridade.
+        await db.execInTransaction('PRAGMA defer_foreign_keys = ON;');
+
         for (const table of [...BACKUP_TABLES_V2].reverse()) {
           await db.run(`DELETE FROM ${table};`);
         }
 
         for (const table of BACKUP_TABLES_V2) {
-          for (const row of normalizedTables[table]) {
+          for (const row of tablesToWrite[table]) {
             const columns = Object.keys(row);
             const placeholders = columns.map(() => '?').join(', ');
             const values = columns.map((column) => row[column]);
@@ -318,6 +506,9 @@ export const backupService = {
         }
       }
 
+      // Reagenda notificações de medicamentos, consultas e check-ins restaurados
+      await rescheduleAllNotifications();
+
       return { recordsCount, filesCount: nextFiles.size };
     } catch (error) {
       for (const storageKey of touchedKeys) {
@@ -336,11 +527,6 @@ export const backupService = {
     const currentAttachments = await db.query<{ file_path: string }>(
       'SELECT file_path FROM attachments;'
     );
-    for (const att of currentAttachments) {
-      if (att.file_path) {
-        await attachmentStorage.deleteFile(att.file_path);
-      }
-    }
 
     const reverseOrder = [...BACKUP_TABLES_V2].reverse();
     await db.transaction(async () => {
@@ -355,6 +541,23 @@ export const backupService = {
         ) VALUES (?, ?, ?, ?, 1, ?, ?, NULL);`,
         [DEFAULT_PROFILE_ID, 'Meu perfil', 'Titular', 'sage', now, now]
       );
+
+      // Recria o registro singleton obrigatório de preferências de notificação
+      await db.run(
+        `INSERT OR REPLACE INTO notification_preferences (
+          id, mood_reminder_enabled, mood_reminder_time, sleep_reminder_enabled, sleep_reminder_time, updated_at
+        ) VALUES (1, 0, '20:00', 0, '22:30', ?);`,
+        [now]
+      );
     });
+
+    // Só remove os binários locais e cancela notificações após a transação confirmar
+    for (const att of currentAttachments) {
+      if (att.file_path) {
+        await attachmentStorage.deleteFile(att.file_path);
+      }
+    }
+
+    await notificationService.cancelAllScheduledNotifications();
   },
 };

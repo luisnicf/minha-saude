@@ -25,6 +25,7 @@ export interface MedicationLog {
   medication_id: string;
   medication_name?: string;
   medication_dosage?: string;
+  medication_frequency?: string;
   scheduled_for: string;
   taken_at?: string | null;
   status: MedicationLogStatus;
@@ -70,4 +71,31 @@ export const MEDICATION_FREQUENCIES = [
   'A cada 6 horas (4x ao dia)',
   'Horários personalizados',
   'Se necessário (SOS)',
-];
+] as const;
+
+export const SOS_FREQUENCY_LABEL = 'Se necessário (SOS)';
+
+export function isSosFrequency(frequency?: string | null): boolean {
+  if (!frequency) return false;
+  const normalized = frequency.toLowerCase();
+  return normalized.includes('sos') || normalized.includes('se necessário');
+}
+
+export function getSuggestedSchedulesForFrequency(
+  frequency: string
+): string[] | null {
+  switch (frequency) {
+    case 'Diário (1x ao dia)':
+      return ['08:00'];
+    case 'A cada 12 horas (2x ao dia)':
+      return ['08:00', '20:00'];
+    case 'A cada 8 horas (3x ao dia)':
+      return ['07:00', '15:00', '23:00'];
+    case 'A cada 6 horas (4x ao dia)':
+      return ['06:00', '12:00', '18:00', '00:00'];
+    case 'Se necessário (SOS)':
+      return [];
+    default:
+      return null;
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "Minha Saúde",
+  "short_name": "Minha Saúde",
+  "description": "Organização pessoal de saúde offline-first com múltiplos perfis, lembretes locais e privacidade.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#FEF9F2",
+  "theme_color": "#36533C",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

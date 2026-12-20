@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest';
+import { MIGRATIONS, DEFAULT_PROFILE_ID } from '../../core/database/migrations';
+import { sortAppointmentsTopologically } from './backupService';
+
+describe('backupService helpers & migrations schema', () => {
+  it('ordena consultas colocando pais antes de retornos vinculados', () => {
+    const unordered = [
+      { id: 'c2', parent_appointment_id: 'c1', title: 'Retorno 2' },
+      { id: 'c1', parent_appointment_id: 'root', title: 'Retorno 1' },
+      { id: 'root', parent_appointment_id: null, title: 'Consulta inicial' },
+      { id: 'avulsa', parent_appointment_id: null, title: 'Avulsa' },
+    ];
+
+    const sorted = sortAppointmentsTopologically(unordered);
+    const ids = sorted.map((r) => r.id);
+
+    expect(ids.indexOf('root')).toBeLessThan(ids.indexOf('c1'));
+    expect(ids.indexOf('c1')).toBeLessThan(ids.indexOf('c2'));
+    expect(ids).toHaveLength(4);
+  });
+
+  it('evita loop infinito se houver referência cíclica anômala', () => {
+    const cyclic = [
+      { id: 'a', parent_appointment_id: 'b' },
+      { id: 'b', parent_appointment_id: 'a' },
+    ];
+
+    const sorted = sortAppointmentsTopologically(cyclic);
+    expect(sorted).toHaveLength(2);
+  });
+
+  it('mantém migrações v1 e v2 válidas com perfil padrão e notification_preferences', () => {
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2]);
+    const allSql = MIGRATIONS.flatMap((m) => m.statements).join('\n');
+    expect(allSql).toContain('CREATE TABLE IF NOT EXISTS notification_preferences');
+    expect(allSql).toContain(DEFAULT_PROFILE_ID);
+  });
+});

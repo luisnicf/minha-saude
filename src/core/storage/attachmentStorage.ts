@@ -28,12 +28,25 @@ export const attachmentStorage = {
         },
         storageKey
       );
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error ?? new Error('Operação de salvamento abortada.'));
+      };
     });
   },
 
-  async getFileBlob(storageKey: string, fallbackMime = 'application/octet-stream'): Promise<Blob | null> {
+  async getFileBlob(
+    storageKey: string,
+    fallbackMime = 'application/octet-stream'
+  ): Promise<Blob | null> {
     try {
       const db = await openAttachmentsDb();
       return new Promise((resolve) => {
@@ -43,13 +56,19 @@ export const attachmentStorage = {
           const record = req.result as
             | { buffer: ArrayBuffer; type: string; name: string }
             | undefined;
+          db.close();
           if (!record || !record.buffer) {
             resolve(null);
             return;
           }
-          resolve(new Blob([record.buffer], { type: record.type || fallbackMime }));
+          resolve(
+            new Blob([record.buffer], { type: record.type || fallbackMime })
+          );
         };
-        req.onerror = () => resolve(null);
+        req.onerror = () => {
+          db.close();
+          resolve(null);
+        };
       });
     } catch {
       return null;
@@ -62,8 +81,18 @@ export const attachmentStorage = {
       return new Promise((resolve) => {
         const tx = db.transaction(IDB_ATTACHMENTS_STORE, 'readwrite');
         tx.objectStore(IDB_ATTACHMENTS_STORE).delete(storageKey);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => resolve();
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve();
+        };
+        tx.onabort = () => {
+          db.close();
+          resolve();
+        };
       });
     } catch {
       // ignora falha silenciosa na limpeza

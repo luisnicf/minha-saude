@@ -95,7 +95,7 @@ export function AppointmentFormPage() {
   }, [id]);
 
   useEffect(() => {
-    void loadFormData();
+    void Promise.resolve().then(() => loadFormData());
   }, [loadFormData]);
 
   async function handleAddDoctor() {

@@ -3,16 +3,22 @@ import { Link } from 'react-router-dom';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
+  Download,
   Edit3,
   Eye,
   FileText,
   Paperclip,
   Plus,
   Search,
+  Share2,
   Trash2,
   X,
 } from 'lucide-react';
-import { attachmentStorage, formatFileSize } from '../../core/storage/attachmentStorage';
+import {
+  attachmentStorage,
+  formatFileSize,
+} from '../../core/storage/attachmentStorage';
+import { nativeFileService } from '../../core/storage/nativeFileService';
 import { examsRepository } from './repository';
 import {
   EXAM_CATEGORIES,
@@ -26,12 +32,20 @@ export function ExamsPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [deleteTarget, setDeleteTarget] = useState<ExamWithDetails | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ExamWithDetails | null>(
+    null
+  );
   const [deleting, setDeleting] = useState(false);
 
   const [previewAttachment, setPreviewAttachment] =
     useState<ExamAttachment | null>(null);
+  const [previewBlob, setPreviewBlob] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [sharingAttachment, setSharingAttachment] = useState(false);
+
+  const isNative = nativeFileService.isNative();
 
   const loadExams = useCallback(async () => {
     setLoading(true);
@@ -46,7 +60,7 @@ export function ExamsPage() {
   }, []);
 
   useEffect(() => {
-    void loadExams();
+    void Promise.resolve().then(() => loadExams());
   }, [loadExams]);
 
   useEffect(() => {
@@ -62,10 +76,29 @@ export function ExamsPage() {
       URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
     }
+    setPreviewBlob(null);
+    setPreviewError(null);
     setPreviewAttachment(att);
-    const blob = await attachmentStorage.getFileBlob(att.file_path, att.mime_type);
-    if (blob) {
+    setPreviewLoading(true);
+
+    try {
+      const blob = await attachmentStorage.getFileBlob(
+        att.file_path,
+        att.mime_type
+      );
+      if (!blob) {
+        setPreviewError(
+          'Arquivo não encontrado no armazenamento local deste dispositivo.'
+        );
+        return;
+      }
+      setPreviewBlob(blob);
       setPreviewUrl(URL.createObjectURL(blob));
+    } catch (error) {
+      console.error('Erro ao abrir anexo:', error);
+      setPreviewError('Não foi possível abrir este anexo.');
+    } finally {
+      setPreviewLoading(false);
     }
   }
 
@@ -74,7 +107,39 @@ export function ExamsPage() {
       URL.revokeObjectURL(previewUrl);
       setPreviewUrl(null);
     }
+    setPreviewBlob(null);
+    setPreviewError(null);
     setPreviewAttachment(null);
+  }
+
+  async function handleExportAttachment(
+    att: ExamAttachment,
+    existingBlob?: Blob | null
+  ) {
+    setSharingAttachment(true);
+    setPreviewError(null);
+    try {
+      const blob =
+        existingBlob ??
+        (await attachmentStorage.getFileBlob(att.file_path, att.mime_type));
+      if (!blob) {
+        setPreviewError(
+          'Arquivo não encontrado no armazenamento local deste dispositivo.'
+        );
+        return;
+      }
+      await nativeFileService.exportBinaryFile({
+        fileName: att.file_name,
+        blob,
+        shareTitle: att.file_name,
+        shareText: `Anexo de exame: ${att.file_name}`,
+      });
+    } catch (error) {
+      console.error('Erro ao compartilhar/baixar anexo:', error);
+      setPreviewError('Não foi possível abrir ou compartilhar o arquivo.');
+    } finally {
+      setSharingAttachment(false);
+    }
   }
 
   async function handleConfirmDelete() {
@@ -107,6 +172,12 @@ export function ExamsPage() {
     });
   }, [exams, search, categoryFilter]);
 
+  const isPreviewPdf = Boolean(
+    previewAttachment &&
+      (previewAttachment.mime_type.toLowerCase().includes('pdf') ||
+        previewAttachment.file_name.toLowerCase().endsWith('.pdf'))
+  );
+
   return (
     <div className="space-y-5 px-5 pt-4 pb-24">
       <header className="flex items-center justify-between gap-3">
@@ -114,9 +185,7 @@ export function ExamsPage() {
           <p className="text-xs font-semibold uppercase tracking-wider text-tertiary">
             Registros e anexos
           </p>
-          <h1 className="font-display text-2xl text-on-surface">
-            Exames
-          </h1>
+          <h1 className="font-display text-2xl text-on-surface">Exames</h1>
         </div>
 
         <Link
@@ -197,7 +266,8 @@ export function ExamsPage() {
         <ul className="space-y-3">
           {filteredExams.map((exam) => {
             const statusMeta = EXAM_STATUS_META[exam.status];
-            const dateStr = exam.performed_at || exam.requested_at || exam.created_at;
+            const dateStr =
+              exam.performed_at || exam.requested_at || exam.created_at;
 
             return (
               <li
@@ -207,7 +277,9 @@ export function ExamsPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-tint-slate px-2.5 py-0.5 text-xs font-semibold text-tertiary">
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusMeta?.badgeClass ?? 'bg-tint-slate text-tertiary'}`}
+                      >
                         {statusMeta?.label ?? exam.status}
                       </span>
                       {exam.category && (
@@ -221,7 +293,9 @@ export function ExamsPage() {
                       {exam.name}
                     </h2>
                     <p className="text-xs text-on-surface-variant font-tabular">
-                      {format(parseISO(dateStr), 'dd/MM/yyyy', { locale: ptBR })}
+                      {format(parseISO(dateStr), 'dd/MM/yyyy', {
+                        locale: ptBR,
+                      })}
                       {exam.location_name ? ` • ${exam.location_name}` : ''}
                     </p>
                   </div>
@@ -253,7 +327,10 @@ export function ExamsPage() {
                         className="flex items-center justify-between gap-2 rounded-lg bg-surface-container px-3 py-2 text-xs"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <Paperclip className="h-3.5 w-3.5 shrink-0 text-tertiary" aria-hidden="true" />
+                          <Paperclip
+                            className="h-3.5 w-3.5 shrink-0 text-tertiary"
+                            aria-hidden="true"
+                          />
                           <span className="truncate font-medium text-on-surface">
                             {att.file_name}
                           </span>
@@ -292,27 +369,114 @@ export function ExamsPage() {
               <p className="truncate text-sm font-semibold text-on-surface">
                 {previewAttachment.file_name}
               </p>
-              <button
-                type="button"
-                onClick={handleClosePreview}
-                aria-label="Fechar visualização de anexo"
-                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-surface-container text-on-surface"
-              >
-                <X className="h-5 w-5" aria-hidden="true" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {previewBlob && (
+                  <button
+                    type="button"
+                    disabled={sharingAttachment}
+                    onClick={() =>
+                      void handleExportAttachment(
+                        previewAttachment,
+                        previewBlob
+                      )
+                    }
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-tertiary px-3.5 py-1.5 text-xs font-semibold text-tertiary-foreground disabled:opacity-60"
+                  >
+                    {isNative ? (
+                      <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>
+                      {sharingAttachment
+                        ? 'Abrindo...'
+                        : isNative
+                          ? 'Abrir / Compartilhar'
+                          : 'Baixar'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleClosePreview}
+                  aria-label="Fechar visualização de anexo"
+                  className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full bg-surface-container text-on-surface"
+                >
+                  <X className="h-5 w-5" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-1 items-center justify-center overflow-auto bg-surface-container-low p-4">
-              {!previewUrl ? (
+              {previewLoading ? (
                 <p className="text-sm text-on-surface-variant">
                   Carregando arquivo...
                 </p>
-              ) : previewAttachment.mime_type.includes('pdf') ? (
-                <iframe
-                  src={previewUrl}
-                  title={previewAttachment.file_name}
-                  className="h-full min-h-[60vh] w-full rounded-lg bg-surface-container-lowest"
-                />
+              ) : previewError ? (
+                <div className="max-w-sm rounded-xl bg-tint-coral p-4 text-center text-xs font-semibold text-coral">
+                  {previewError}
+                </div>
+              ) : !previewUrl ? (
+                <p className="text-sm text-on-surface-variant">
+                  Não foi possível carregar este arquivo.
+                </p>
+              ) : isPreviewPdf ? (
+                isNative ? (
+                  <div className="max-w-sm space-y-4 rounded-xl bg-surface-container-lowest p-6 text-center shadow-soft">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-tint-slate text-tertiary">
+                      <FileText className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold text-on-surface">
+                        {previewAttachment.file_name}
+                      </p>
+                      <p className="mt-1 text-xs text-on-surface-variant font-tabular">
+                        Documento PDF •{' '}
+                        {formatFileSize(previewAttachment.file_size)}
+                      </p>
+                      <p className="mt-2 text-xs text-on-surface-variant">
+                        No Android, abra ou compartilhe o PDF no visualizador de
+                        documentos do aparelho para melhor leitura e zoom.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={sharingAttachment}
+                      onClick={() =>
+                        void handleExportAttachment(
+                          previewAttachment,
+                          previewBlob
+                        )
+                      }
+                      className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+                    >
+                      <Share2 className="h-4 w-4" aria-hidden="true" />
+                      <span>
+                        {sharingAttachment
+                          ? 'Preparando PDF...'
+                          : 'Abrir / Compartilhar PDF'}
+                      </span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex h-full w-full flex-col gap-2">
+                    <iframe
+                      src={previewUrl}
+                      title={previewAttachment.file_name}
+                      className="h-full min-h-[60vh] w-full flex-1 rounded-lg bg-surface-container-lowest"
+                    />
+                    <div className="flex justify-end">
+                      <a
+                        href={previewUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-semibold text-tertiary hover:underline"
+                      >
+                        Abrir PDF em nova aba
+                      </a>
+                    </div>
+                  </div>
+                )
               ) : (
                 <img
                   src={previewUrl}
@@ -333,11 +497,15 @@ export function ExamsPage() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
         >
           <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
-            <h2 id="delete-exam-title" className="font-display text-lg text-on-surface">
+            <h2
+              id="delete-exam-title"
+              className="font-display text-lg text-on-surface"
+            >
               Remover exame?
             </h2>
             <p className="mt-1.5 text-sm text-on-surface-variant">
-              &ldquo;{deleteTarget.name}&rdquo; e seus anexos locais serão removidos.
+              &ldquo;{deleteTarget.name}&rdquo; e seus anexos locais serão
+              removidos.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <button

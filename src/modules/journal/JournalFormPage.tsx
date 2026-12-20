@@ -69,7 +69,7 @@ export function JournalFormPage() {
   }, [id]);
 
   useEffect(() => {
-    void loadData();
+    void Promise.resolve().then(() => loadData());
   }, [loadData]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {

@@ -166,6 +166,33 @@ export const profilesRepository = {
     );
   },
 
+  async deleteProfile(id: string): Promise<void> {
+    const rows = await db.query<{ is_primary: number }>(
+      'SELECT is_primary FROM profiles WHERE id = ? AND deleted_at IS NULL;',
+      [id]
+    );
+    if (!rows[0]) return;
+    if (Number(rows[0].is_primary) === 1) {
+      throw new Error('O perfil titular não pode ser excluído.');
+    }
+
+    const now = nowIso();
+    await db.run(
+      'UPDATE profiles SET deleted_at = ?, updated_at = ? WHERE id = ?;',
+      [now, now, id]
+    );
+
+    const activeId = await this.getActiveProfileId();
+    if (activeId === id) {
+      const remaining = await this.listProfiles();
+      const nextId =
+        remaining.find((p) => p.is_primary)?.id ??
+        remaining[0]?.id ??
+        DEFAULT_PROFILE_ID;
+      await this.setActiveProfileId(nextId);
+    }
+  },
+
   async listModulesForProfile(profileId: string): Promise<ProfileModulePreference[]> {
     const rows = await db.query<RawModuleRow>(
       'SELECT * FROM profile_modules WHERE profile_id = ?;',

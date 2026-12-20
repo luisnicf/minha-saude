@@ -65,7 +65,7 @@ export function AppointmentsPage() {
   }, []);
 
   useEffect(() => {
-    void loadAppointments();
+    void Promise.resolve().then(() => loadAppointments());
   }, [loadAppointments]);
 
   async function handleConfirmDelete() {
@@ -82,7 +82,7 @@ export function AppointmentsPage() {
     }
   }
 
-  const nowDate = new Date();
+  const [nowDate] = useState(() => new Date());
   const filtered = items
     .filter((item) => {
       const dt = parseISO(item.date_time);
@@ -151,25 +151,35 @@ export function AppointmentsPage() {
         })}
       </div>
 
-      <div className="flex items-center gap-2">
-        <label
-          htmlFor="appointment-status-filter"
-          className="text-xs font-medium text-on-surface-variant"
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <label
+            htmlFor="appointment-status-filter"
+            className="text-xs font-medium text-on-surface-variant"
+          >
+            Status:
+          </label>
+          <select
+            id="appointment-status-filter"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="min-h-[44px] rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 py-1.5 text-xs font-semibold text-on-surface"
+          >
+            <option value="all">Todos os status</option>
+            <option value="agendada">Agendada</option>
+            <option value="realizada">Realizada</option>
+            <option value="cancelada">Cancelada</option>
+            <option value="nao_compareceu">Não compareceu</option>
+          </select>
+        </div>
+
+        <Link
+          to="/cadastros"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-surface-container-low px-3.5 py-1.5 text-xs font-semibold text-tertiary shadow-soft hover:bg-surface-container"
         >
-          Status:
-        </label>
-        <select
-          id="appointment-status-filter"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="min-h-[44px] rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 py-1.5 text-xs font-semibold text-on-surface"
-        >
-          <option value="all">Todos os status</option>
-          <option value="agendada">Agendada</option>
-          <option value="realizada">Realizada</option>
-          <option value="cancelada">Cancelada</option>
-          <option value="nao_compareceu">Não compareceu</option>
-        </select>
+          <Stethoscope className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Profissionais e locais</span>
+        </Link>
       </div>
 
       {loading ? (

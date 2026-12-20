@@ -101,9 +101,11 @@ export function SpecializedModuleView({
     []
   );
   const [medications, setMedications] = useState<Medication[]>([]);
+  const [totalMedicationsCount, setTotalMedicationsCount] = useState(0);
   const [appointments, setAppointments] = useState<AppointmentWithDetails[]>(
     []
   );
+  const [totalAppointmentsCount, setTotalAppointmentsCount] = useState(0);
   const [moods, setMoods] = useState<MoodEntry[]>([]);
   const [journals, setJournals] = useState<JournalEntry[]>([]);
 
@@ -120,12 +122,15 @@ export function SpecializedModuleView({
           journalRepository.listEntries(activeProfileId),
         ]);
 
+      const activeMeds = medList.filter((m) => m.is_active);
+      const scheduledAppts = apptList.filter((a) => a.status === 'agendada');
+
       setWeights(wList.slice(0, 3));
       setBloodPressures(bpList.slice(0, 3));
-      setMedications(medList.filter((m) => m.is_active).slice(0, 4));
-      setAppointments(
-        apptList.filter((a) => a.status === 'agendada').slice(0, 3)
-      );
+      setTotalMedicationsCount(activeMeds.length);
+      setMedications(activeMeds.slice(0, 4));
+      setTotalAppointmentsCount(scheduledAppts.length);
+      setAppointments(scheduledAppts.slice(0, 3));
       setMoods(moodList.slice(0, 3));
       setJournals(journalList.slice(0, 3));
     } catch (error) {
@@ -136,7 +141,7 @@ export function SpecializedModuleView({
   }, [activeProfileId]);
 
   useEffect(() => {
-    void loadModuleData();
+    void Promise.resolve().then(() => loadModuleData());
   }, [loadModuleData]);
 
   return (
@@ -363,7 +368,7 @@ export function SpecializedModuleView({
                 <div className="flex items-center gap-2">
                   <Pill className="h-4 w-4 text-primary" aria-hidden="true" />
                   <h2 className="text-sm font-semibold text-on-surface">
-                    Medicamentos em uso ({medications.length})
+                    Medicamentos em uso ({totalMedicationsCount})
                   </h2>
                 </div>
                 <Link
@@ -448,7 +453,7 @@ export function SpecializedModuleView({
               <div className="flex items-center gap-2">
                 <Calendar className="h-4 w-4 text-tertiary" aria-hidden="true" />
                 <h2 className="text-sm font-semibold text-on-surface">
-                  Consultas agendadas ({appointments.length})
+                  Consultas agendadas ({totalAppointmentsCount})
                 </h2>
               </div>
               <Link

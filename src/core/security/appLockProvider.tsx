@@ -8,20 +8,31 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { appLockService, type AppLockSettings } from './appLockService';
+import {
+  appLockService,
+  type AppLockSettings,
+  type BiometricAuthResult,
+  type PinVerifyResult,
+} from './appLockService';
+
+export interface RefreshSecurityOptions {
+  preserveUnlock?: boolean;
+}
 
 interface AppLockContextValue {
   settings: AppLockSettings;
+  biometricAvailable: boolean;
+  biometricUnavailableReason: string | null;
   isLocked: boolean;
   loading: boolean;
   lockNow: () => void;
-  unlockWithPin: (pin: string) => Promise<boolean>;
-  unlockWithBiometric: () => Promise<boolean>;
-  configurePin: (pin: string) => Promise<void>;
-  disablePin: () => Promise<void>;
+  unlockWithPin: (pin: string) => Promise<PinVerifyResult>;
+  unlockWithBiometric: () => Promise<BiometricAuthResult>;
+  configurePin: (pin: string, currentPin?: string) => Promise<void>;
+  disablePin: (currentPin?: string) => Promise<void>;
   toggleBiometric: (enabled: boolean) => Promise<void>;
   updateAutoLockSeconds: (seconds: number) => Promise<void>;
-  refreshSecuritySettings: () => Promise<void>;
+  refreshSecuritySettings: (options?: RefreshSecurityOptions) => Promise<void>;
 }
 
 const AppLockContext = createContext<AppLockContextValue | null>(null);
@@ -32,26 +43,57 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     biometricEnabled: false,
     autoLockSeconds: 0,
   });
+  const [biometricAvailable, setBiometricAvailable] = useState<boolean>(false);
+  const [biometricUnavailableReason, setBiometricUnavailableReason] = useState<
+    string | null
+  >(null);
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const backgroundAtRef = useRef<number | null>(null);
 
-  const refreshSecuritySettings = useCallback(async () => {
-    setLoading(true);
-    try {
-      const current = await appLockService.getSettings();
-      setSettings(current);
-      setIsLocked(current.hasPin);
-    } catch (error) {
-      console.error('Erro ao carregar configurações de bloqueio:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const loadSecurityState = useCallback(
+    async (options?: RefreshSecurityOptions) => {
+      try {
+        const [current, bioAvailability] = await Promise.all([
+          appLockService.getSettings(),
+          appLockService.checkBiometricAvailability(),
+        ]);
+
+        setBiometricAvailable(bioAvailability.available);
+        setBiometricUnavailableReason(bioAvailability.reason);
+
+        const effectiveSettings: AppLockSettings = {
+          ...current,
+          biometricEnabled:
+            current.biometricEnabled && bioAvailability.available,
+        };
+        setSettings(effectiveSettings);
+
+        if (!effectiveSettings.hasPin) {
+          setIsLocked(false);
+        } else if (!options?.preserveUnlock) {
+          setIsLocked(true);
+        }
+      } catch (error) {
+        console.error('Erro ao carregar configurações de bloqueio:', error);
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
+
+  const refreshSecuritySettings = useCallback(
+    async (options?: RefreshSecurityOptions) => {
+      setLoading(true);
+      await loadSecurityState(options);
+    },
+    [loadSecurityState]
+  );
 
   useEffect(() => {
-    void refreshSecuritySettings();
-  }, [refreshSecuritySettings]);
+    void Promise.resolve().then(() => loadSecurityState());
+  }, [loadSecurityState]);
 
   const handleBackgroundTransition = useCallback(() => {
     if (!settings.hasPin) return;
@@ -95,34 +137,52 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     }
   }, [settings.hasPin]);
 
-  const unlockWithPin = useCallback(async (pin: string): Promise<boolean> => {
-    const ok = await appLockService.verifyPin(pin);
-    if (ok) {
-      setIsLocked(false);
-    }
-    return ok;
-  }, []);
+  const unlockWithPin = useCallback(
+    async (pin: string): Promise<PinVerifyResult> => {
+      const res = await appLockService.verifyPinDetailed(pin);
+      if (res.ok) {
+        setIsLocked(false);
+      }
+      return res;
+    },
+    []
+  );
 
-  const unlockWithBiometric = useCallback(async (): Promise<boolean> => {
-    if (!settings.biometricEnabled) return false;
-    const ok = await appLockService.authenticateBiometric();
-    if (ok) {
-      setIsLocked(false);
-    }
-    return ok;
-  }, [settings.biometricEnabled]);
+  const unlockWithBiometric =
+    useCallback(async (): Promise<BiometricAuthResult> => {
+      if (!settings.biometricEnabled || !biometricAvailable) {
+        return {
+          success: false,
+          message:
+            biometricUnavailableReason ??
+            'Biometria indisponível neste aparelho. Use seu PIN de 6 dígitos.',
+        };
+      }
+      const result = await appLockService.authenticateBiometric();
+      if (result.success) {
+        setIsLocked(false);
+      }
+      return result;
+    }, [
+      settings.biometricEnabled,
+      biometricAvailable,
+      biometricUnavailableReason,
+    ]);
 
-  const configurePin = useCallback(async (pin: string) => {
-    await appLockService.setPin(pin);
+  const configurePin = useCallback(async (pin: string, currentPin?: string) => {
+    await appLockService.setPin(pin, currentPin);
     const updated = await appLockService.getSettings();
-    setSettings(updated);
+    setSettings((prev) => ({
+      ...updated,
+      biometricEnabled: updated.biometricEnabled && prev.biometricEnabled,
+    }));
     setIsLocked(false);
   }, []);
 
-  const disablePin = useCallback(async () => {
-    await appLockService.clearPin();
+  const disablePin = useCallback(async (currentPin?: string) => {
+    await appLockService.clearPin(currentPin);
     const updated = await appLockService.getSettings();
-    setSettings(updated);
+    setSettings({ ...updated, biometricEnabled: false });
     setIsLocked(false);
   }, []);
 
@@ -135,12 +195,17 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
   const updateAutoLockSeconds = useCallback(async (seconds: number) => {
     await appLockService.setAutoLockSeconds(seconds);
     const updated = await appLockService.getSettings();
-    setSettings(updated);
+    setSettings((prev) => ({
+      ...updated,
+      biometricEnabled: prev.biometricEnabled,
+    }));
   }, []);
 
   const value = useMemo<AppLockContextValue>(
     () => ({
       settings,
+      biometricAvailable,
+      biometricUnavailableReason,
       isLocked,
       loading,
       lockNow,
@@ -154,6 +219,8 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     }),
     [
       settings,
+      biometricAvailable,
+      biometricUnavailableReason,
       isLocked,
       loading,
       lockNow,
@@ -172,6 +239,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// oxlint-disable-next-line react/only-export-components
 export function useAppLock(): AppLockContextValue {
   const ctx = useContext(AppLockContext);
   if (!ctx) {

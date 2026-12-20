@@ -9,7 +9,11 @@ import {
 } from 'react';
 import { DEFAULT_PROFILE_ID } from '../../core/database/migrations';
 import { profilesRepository } from './repository';
-import type { Profile, ProfileAvatarAccent, ProfileModulePreference } from './types';
+import type {
+  Profile,
+  ProfileAvatarAccent,
+  ProfileModulePreference,
+} from './types';
 
 interface ProfileContextValue {
   profiles: Profile[];
@@ -31,6 +35,7 @@ interface ProfileContextValue {
       avatar_accent?: ProfileAvatarAccent;
     }
   ) => Promise<void>;
+  deleteProfile: (profileId: string) => Promise<void>;
   setModuleEnabled: (moduleKey: string, enabled: boolean) => Promise<void>;
   refreshProfiles: () => Promise<void>;
 }
@@ -49,8 +54,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     setModules(prefs);
   }, []);
 
-  const refreshProfiles = useCallback(async () => {
-    setLoading(true);
+  const fetchProfiles = useCallback(async () => {
     try {
       const [list, currentId] = await Promise.all([
         profilesRepository.listProfiles(),
@@ -66,9 +70,14 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     }
   }, [loadModules]);
 
+  const refreshProfiles = useCallback(async () => {
+    setLoading(true);
+    await fetchProfiles();
+  }, [fetchProfiles]);
+
   useEffect(() => {
-    void refreshProfiles();
-  }, [refreshProfiles]);
+    void Promise.resolve().then(() => fetchProfiles());
+  }, [fetchProfiles]);
 
   const switchProfile = useCallback(
     async (profileId: string) => {
@@ -109,6 +118,14 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  const deleteProfile = useCallback(
+    async (profileId: string) => {
+      await profilesRepository.deleteProfile(profileId);
+      await fetchProfiles();
+    },
+    [fetchProfiles]
+  );
+
   const setModuleEnabled = useCallback(
     async (moduleKey: string, enabled: boolean) => {
       await profilesRepository.setModuleEnabled(
@@ -136,6 +153,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       switchProfile,
       createProfile,
       updateProfile,
+      deleteProfile,
       setModuleEnabled,
       refreshProfiles,
     }),
@@ -148,6 +166,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       switchProfile,
       createProfile,
       updateProfile,
+      deleteProfile,
       setModuleEnabled,
       refreshProfiles,
     ]
@@ -158,6 +177,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// oxlint-disable-next-line react/only-export-components
 export function useProfile(): ProfileContextValue {
   const ctx = useContext(ProfileContext);
   if (!ctx) {

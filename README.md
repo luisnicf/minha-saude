@@ -1,32 +1,38 @@
-# React + TypeScript + Vite
+# Minha Saúde
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Aplicativo pessoal **offline-first** e **multi-perfil** para organização de rotina de saúde, desenvolvido em React, TypeScript, Vite, Tailwind CSS e Capacitor (Android + Web).
 
-Currently, two official plugins are available:
+## Principais Funcionalidades
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **Múltiplos perfis locais:** criação, edição, exclusão e troca de perfis com cores de identificação e módulos opcionais (*Saúde Infantil*, *Saúde do Idoso*, *Saúde Feminina e Masculina*).
+- **Medicamentos:** rotina programada, suporte dedicado a medicamentos **Se necessário (SOS)** com registro de doses avulsas, pausa/reativação, controle de data de término e notificações locais no Android.
+- **Agenda e Consultas:** consultas, retornos vinculados, preparo, lembretes locais automáticos e cadastro completo de **Profissionais e Locais**.
+- **Exames e Anexos:** organização por categoria e etapa com armazenamento local de PDFs e imagens (até 15 MB) e abertura/compartilhamento nativo no Android.
+- **Saúde Física:** registro, edição, exclusão confirmada e histórico de peso, medidas corporais (cintura, quadril, tórax/busto, braço), pressão arterial e frequência cardíaca com validações fisiológicas.
+- **Humor, Sono e Diário:** registros diários detalhados, médias de 7/30 dias e cruzamento observacional Sono × Humor.
+- **Evolução e Linha do Tempo:** gráficos de tendência (Humor, Sono, Peso, Pressão Arterial) e taxa de adesão a medicamentos em 7, 30 ou 90 dias, além de feed cronológico unificado.
+- **Segurança e Privacidade:** armazenamento 100% local (SQLite nativo no Android / `sql.js` + IndexedDB na Web), bloqueio por PIN de 6 dígitos com **PBKDF2-SHA256**, bloqueio progressivo contra tentativas incorretas, biometria nativa Android (`@capgo/capacitor-native-biometric`) e **backup JSON criptografado com senha (AES-GCM 256-bit)**.
+- **Resumo para Consulta em PDF:** geração offline de relatório clínico em PDF por perfil (`jsPDF`), pronto para impressão ou compartilhamento nativo.
 
-## React Compiler
+## Scripts
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm run dev           # Servidor de desenvolvimento local
+npm run lint          # Verificação Oxlint
+npm run test          # Testes unitários (Vitest)
+npm run build         # Build padrão (base "/") — usado pelo Capacitor Android
+npm run build:pages   # Build para GitHub Pages (base "/minha-saude/" + 404.html)
+npm run build:android # Build padrão + npx cap sync android
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+## Compilar APK Android
+
+Com JDK 21 e Android SDK instalados:
+
+```bash
+npm run build:android
+cd android
+./gradlew assembleDebug
+```
+
+O APK de debug é gerado em `android/app/build/outputs/apk/debug/app-debug.apk` (também gerado automaticamente via GitHub Actions em `.github/workflows/build-android.yml`).

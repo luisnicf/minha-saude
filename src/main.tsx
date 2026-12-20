@@ -1,12 +1,15 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import '@fontsource/alata/400.css';
+import '@fontsource/instrument-sans/400.css';
+import '@fontsource/instrument-sans/500.css';
+import '@fontsource/instrument-sans/600.css';
+import '@fontsource/instrument-sans/700.css';
+import '@fontsource/red-hat-mono/400.css';
+import '@fontsource/red-hat-mono/500.css';
+import '@fontsource/red-hat-mono/600.css';
 import App from './App';
 import './index.css';
-import { db } from './core/database/connection';
-
-db.initialize().catch((err) => {
-  console.error('Erro ao inicializar SQLite:', err);
-});
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
