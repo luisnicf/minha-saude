@@ -5,10 +5,12 @@ import {
   attachmentStorage,
   formatFileSize,
 } from '../../../core/storage/attachmentStorage';
+import {
+  ALLOWED_ATTACHMENT_ACCEPT,
+  validateAttachmentFile,
+} from '../../../core/storage/attachmentValidation';
 import { nativeFileService } from '../../../core/storage/nativeFileService';
 import type { ExamAttachment } from '../../exams/types';
-
-const MAX_ATTACHMENT_SIZE_BYTES = 15 * 1024 * 1024;
 
 interface AttachmentListProps {
   attachments: ExamAttachment[];
@@ -133,9 +135,10 @@ export function ClinicalAttachmentPicker({
 
     const valid: File[] = [];
     for (const file of selected) {
-      if (file.size > MAX_ATTACHMENT_SIZE_BYTES) {
+      const check = validateAttachmentFile(file);
+      if (!check.valid) {
         onError?.(
-          `O arquivo "${file.name}" excede o limite de 15 MB por anexo.`
+          check.error ?? 'Formato ou tamanho de anexo não suportado.'
         );
         continue;
       }
@@ -154,7 +157,7 @@ export function ClinicalAttachmentPicker({
         <input
           type="file"
           multiple
-          accept="application/pdf,image/*"
+          accept={ALLOWED_ATTACHMENT_ACCEPT}
           onClick={() => suppressAutoLockTemporarily(90_000)}
           onChange={handleChange}
           className="hidden"

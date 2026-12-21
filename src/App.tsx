@@ -1,10 +1,20 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import {
+  BrowserRouter,
+  HashRouter,
+  Navigate,
+  Route,
+  Routes,
+} from 'react-router-dom';
 import {
   db,
   WebStorageError,
   type WebStorageErrorCode,
 } from './core/database/connection';
+import {
+  normalizeRouterBase,
+  shouldUseHashRouter,
+} from './core/pwa/routerConfig';
 import { rescheduleAllNotifications } from './core/notifications/notificationSync';
 import { AppLockProvider, useAppLock } from './core/security/appLockProvider';
 import { flushPendingAttachmentDeletions } from './core/storage/attachmentCleanupQueue';
@@ -139,7 +149,13 @@ function RouteLoadingFallback() {
   );
 }
 
-function AppLockGate({ routerBase }: { routerBase: string | undefined }) {
+function AppLockGate({
+  routerBase,
+  useHashRouter,
+}: {
+  routerBase: string | undefined;
+  useHashRouter: boolean;
+}) {
   const { initializing, isLocked, settings } = useAppLock();
 
   if (initializing) {
@@ -156,12 +172,9 @@ function AppLockGate({ routerBase }: { routerBase: string | undefined }) {
     return <AppLockOverlay />;
   }
 
-  return (
-    <ProfileProvider>
-      <OnboardingGate>
-        <BrowserRouter basename={routerBase}>
-          <Suspense fallback={<RouteLoadingFallback />}>
-          <Routes>
+  const routesTree = (
+    <Suspense fallback={<RouteLoadingFallback />}>
+      <Routes>
             <Route path="/" element={<AppShell />}>
               <Route index element={<DashboardPage />} />
               <Route path="minha-saude" element={<MinhaSaudePage />} />
@@ -235,8 +248,17 @@ function AppLockGate({ routerBase }: { routerBase: string | undefined }) {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
-          </Suspense>
-        </BrowserRouter>
+    </Suspense>
+  );
+
+  return (
+    <ProfileProvider>
+      <OnboardingGate>
+        {useHashRouter ? (
+          <HashRouter>{routesTree}</HashRouter>
+        ) : (
+          <BrowserRouter basename={routerBase}>{routesTree}</BrowserRouter>
+        )}
       </OnboardingGate>
     </ProfileProvider>
   );
@@ -442,10 +464,8 @@ export function App() {
     );
   }
 
-  const routerBase =
-    import.meta.env.BASE_URL && import.meta.env.BASE_URL !== '/'
-      ? import.meta.env.BASE_URL.replace(/\/+$/, '')
-      : undefined;
+  const useHashRouter = shouldUseHashRouter(import.meta.env.MODE);
+  const routerBase = normalizeRouterBase(import.meta.env.BASE_URL);
 
   return (
     <ThemeProvider>
@@ -465,7 +485,7 @@ export function App() {
         </div>
       )}
       <AppLockProvider>
-        <AppLockGate routerBase={routerBase} />
+        <AppLockGate routerBase={routerBase} useHashRouter={useHashRouter} />
       </AppLockProvider>
     </ThemeProvider>
   );

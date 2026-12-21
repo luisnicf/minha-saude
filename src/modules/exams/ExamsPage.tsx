@@ -18,6 +18,7 @@ import {
   attachmentStorage,
   formatFileSize,
 } from '../../core/storage/attachmentStorage';
+import { classifyAttachmentPreviewKind } from '../../core/storage/attachmentValidation';
 import { nativeFileService } from '../../core/storage/nativeFileService';
 import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
 import { Modal } from '../../shared/components/Modal';
@@ -150,7 +151,7 @@ export function ExamsPage() {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await examsRepository.delete(deleteTarget.id);
+      await examsRepository.delete(deleteTarget.id, activeProfileId);
       setDeleteTarget(null);
       await loadExams();
     } catch (error) {
@@ -176,11 +177,12 @@ export function ExamsPage() {
     });
   }, [exams, search, categoryFilter]);
 
-  const isPreviewPdf = Boolean(
-    previewAttachment &&
-      (previewAttachment.mime_type.toLowerCase().includes('pdf') ||
-        previewAttachment.file_name.toLowerCase().endsWith('.pdf'))
-  );
+  const previewKind = previewAttachment
+    ? classifyAttachmentPreviewKind(
+        previewAttachment.mime_type,
+        previewAttachment.file_name
+      )
+    : 'unsupported';
 
   return (
     <div className="space-y-5 px-5 pt-4 pb-24">
@@ -427,7 +429,7 @@ export function ExamsPage() {
                 <p className="text-sm text-on-surface-variant">
                   Não foi possível carregar este arquivo.
                 </p>
-              ) : isPreviewPdf ? (
+              ) : previewKind === 'pdf' ? (
                 isNative ? (
                   <div className="max-w-sm space-y-4 rounded-xl bg-surface-container-lowest p-6 text-center shadow-soft">
                     <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-tint-slate text-tertiary">
@@ -484,12 +486,46 @@ export function ExamsPage() {
                     </div>
                   </div>
                 )
-              ) : (
+              ) : previewKind === 'image' ? (
                 <img
                   src={previewUrl}
                   alt={previewAttachment.file_name}
                   className="max-h-full max-w-full rounded-lg object-contain"
                 />
+              ) : (
+                <div className="max-w-sm space-y-4 rounded-xl bg-surface-container-lowest p-6 text-center shadow-soft">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-tint-slate text-tertiary">
+                    <FileText className="h-6 w-6" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold text-on-surface">
+                      {previewAttachment.file_name}
+                    </p>
+                    <p className="mt-1 text-xs text-on-surface-variant font-tabular">
+                      {formatFileSize(previewAttachment.file_size)}
+                    </p>
+                    <p className="mt-2 text-xs text-on-surface-variant">
+                      Visualização direta indisponível para este formato. Baixe o
+                      arquivo para abrir em um aplicativo compatível.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={sharingAttachment}
+                    onClick={() =>
+                      void handleExportAttachment(
+                        previewAttachment,
+                        previewBlob
+                      )
+                    }
+                    className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground disabled:opacity-60"
+                  >
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                    <span>
+                      {sharingAttachment ? 'Preparando...' : 'Baixar arquivo'}
+                    </span>
+                  </button>
+                </div>
               )}
             </div>
           </div>

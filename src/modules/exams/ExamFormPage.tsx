@@ -4,20 +4,23 @@ import { format } from 'date-fns';
 import { ArrowLeft, Paperclip, Save, Trash2 } from 'lucide-react';
 import { suppressAutoLockTemporarily } from '../../core/security/appLockProvider';
 import { formatFileSize } from '../../core/storage/attachmentStorage';
+import {
+  ALLOWED_ATTACHMENT_ACCEPT,
+  validateAttachmentFile,
+} from '../../core/storage/attachmentValidation';
 import { appointmentsRepository } from '../appointments/repository';
 import type {
   AppointmentWithDetails,
   Doctor,
   Location,
 } from '../appointments/types';
+import { useProfile } from '../profile/ProfileProvider';
 import { examsRepository } from './repository';
 import {
   EXAM_CATEGORIES,
   type ExamAttachment,
   type ExamStatus,
 } from './types';
-
-const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024;
 
 function todayDateInput(): string {
   return format(new Date(), 'yyyy-MM-dd');
@@ -26,6 +29,7 @@ function todayDateInput(): string {
 export function ExamFormPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { activeProfileId } = useProfile();
   const isEditing = Boolean(id);
 
   const [doctors, setDoctors] = useState<Doctor[]>([]);
@@ -52,21 +56,22 @@ export function ExamFormPage() {
 
   const loadForm = useCallback(async () => {
     setLoading(true);
+    setNotFound(false);
     try {
       const [docs, locs, appts] = await Promise.all([
-        appointmentsRepository.listDoctors(),
-        appointmentsRepository.listLocations(),
-        appointmentsRepository.listAppointments(),
+        appointmentsRepository.listDoctors(activeProfileId),
+        appointmentsRepository.listLocations(activeProfileId),
+        appointmentsRepository.listAppointments(activeProfileId),
       ]);
       setDoctors(docs);
       setLocations(locs);
       setAppointments(appts);
 
       if (id) {
-        const exam = await examsRepository.getById(id);
+        const exam = await examsRepository.getById(id, activeProfileId);
         if (!exam) {
           setNotFound(true);
-          setErrorMessage('Exame não encontrado.');
+          setErrorMessage('Exame não encontrado neste perfil.');
           return;
         }
         setName(exam.name);
@@ -86,7 +91,7 @@ export function ExamFormPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, activeProfileId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadForm());
@@ -101,16 +106,19 @@ export function ExamFormPage() {
     const valid: File[] = [];
 
     for (const file of selected) {
-      if (file.size > MAX_FILE_SIZE_BYTES) {
+      const check = validateAttachmentFile(file);
+      if (!check.valid) {
         setErrorMessage(
-          `O arquivo "${file.name}" excede o limite de 15 MB por anexo.`
+          check.error ?? 'Formato ou tamanho de arquivo não suportado.'
         );
         continue;
       }
       valid.push(file);
     }
 
-    setNewFiles((prev) => [...prev, ...valid]);
+    if (valid.length > 0) {
+      setNewFiles((prev) => [...prev, ...valid]);
+    }
   }
 
   function handleRemovePendingFile(index: number) {
@@ -119,7 +127,7 @@ export function ExamFormPage() {
 
   async function handleDeleteExistingAttachment(att: ExamAttachment) {
     try {
-      await examsRepository.removeAttachment(att);
+      await examsRepository.removeAttachment(att, activeProfileId);
       setExistingAttachments((prev) => prev.filter((a) => a.id !== att.id));
     } catch (error) {
       console.error('Erro ao remover anexo:', error);
@@ -151,15 +159,22 @@ export function ExamFormPage() {
       };
 
       if (isEditing && id) {
-        await examsRepository.update(id, payload, newFiles);
+        await examsRepository.update(id, payload, newFiles, activeProfileId);
       } else {
-        await examsRepository.create(payload, newFiles);
+        await examsRepository.create(
+          { ...payload, profile_id: activeProfileId },
+          newFiles
+        );
       }
 
       navigate('/exames', { replace: true });
     } catch (error) {
       console.error('Erro ao salvar exame:', error);
-      setErrorMessage('Não foi possível salvar o exame.');
+      setErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível salvar o exame.'
+      );
     } finally {
       setSaving(false);
     }
@@ -410,7 +425,7 @@ export function ExamFormPage() {
               <input
                 type="file"
                 multiple
-                accept="application/pdf,image/*"
+                accept={ALLOWED_ATTACHMENT_ACCEPT}
                 onClick={() => suppressAutoLockTemporarily(90_000)}
                 onChange={handleFileChange}
                 className="hidden"

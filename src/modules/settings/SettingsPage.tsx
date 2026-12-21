@@ -339,7 +339,7 @@ export function SettingsPage() {
             : 'Backup JSON gerado. Escolha onde salvar ou compartilhar.'
           : trimmedPwd
             ? 'Backup criptografado (AES-256) exportado com sucesso.'
-            : 'Backup JSON (v2) exportado com sucesso.'
+            : 'Backup JSON (v4) exportado com sucesso.'
       );
     } catch (error) {
       console.error('Erro ao exportar backup:', error);

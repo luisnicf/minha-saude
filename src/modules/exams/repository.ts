@@ -1,5 +1,6 @@
 import { db } from '../../core/database/connection';
 import { attachmentStorage } from '../../core/storage/attachmentStorage';
+import { validateAttachmentFile } from '../../core/storage/attachmentValidation';
 import { generateId, nowIso } from '../../shared/utils/id';
 import { profilesRepository } from '../profile/repository';
 import type { Exam, ExamAttachment, ExamStatus, ExamWithDetails } from './types';
@@ -49,7 +50,8 @@ export const examsRepository = {
     }));
   },
 
-  async getById(id: string): Promise<ExamWithDetails | null> {
+  async getById(id: string, profileId?: string): Promise<ExamWithDetails | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<RawExamRow>(
       `SELECT
         e.*,
@@ -60,16 +62,16 @@ export const examsRepository = {
       LEFT JOIN doctors d ON e.doctor_id = d.id AND d.deleted_at IS NULL
       LEFT JOIN locations l ON e.location_id = l.id AND l.deleted_at IS NULL
       LEFT JOIN appointments a ON e.appointment_id = a.id AND a.deleted_at IS NULL
-      WHERE e.id = ? AND e.deleted_at IS NULL;`,
-      [id]
+      WHERE e.id = ? AND e.profile_id = ? AND e.deleted_at IS NULL;`,
+      [id, activeProfileId]
     );
     if (!rows[0]) return null;
 
     const attachments = await db.query<ExamAttachment>(
       `SELECT * FROM attachments
-       WHERE entity_type = 'exam' AND entity_id = ? AND deleted_at IS NULL
+       WHERE entity_type = 'exam' AND entity_id = ? AND profile_id = ? AND deleted_at IS NULL
        ORDER BY created_at ASC;`,
-      [id]
+      [id, activeProfileId]
     );
 
     return {
@@ -156,8 +158,10 @@ export const examsRepository = {
       status: ExamStatus;
       notes?: string;
     },
-    newFiles: File[] = []
+    newFiles: File[] = [],
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
     await db.run(
       `UPDATE exams SET
         name = ?,
@@ -170,7 +174,7 @@ export const examsRepository = {
         status = ?,
         notes = ?,
         updated_at = ?
-      WHERE id = ?;`,
+      WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
         data.name.trim(),
         data.category?.trim() || null,
@@ -183,11 +187,12 @@ export const examsRepository = {
         data.notes?.trim() || null,
         nowIso(),
         id,
+        activeProfileId,
       ]
     );
 
     for (const file of newFiles) {
-      await this.addAttachment(id, file);
+      await this.addAttachment(id, file, activeProfileId);
     }
   },
 
@@ -196,6 +201,13 @@ export const examsRepository = {
     file: File,
     profileId?: string
   ): Promise<ExamAttachment> {
+    const validation = validateAttachmentFile(file);
+    if (!validation.valid) {
+      throw new Error(
+        validation.error ?? 'Formato ou tamanho de anexo não suportado.'
+      );
+    }
+
     const now = nowIso();
     const attId = generateId();
     const activeProfileId = await resolveProfileId(profileId);
@@ -235,32 +247,40 @@ export const examsRepository = {
     };
   },
 
-  async removeAttachment(attachment: ExamAttachment): Promise<void> {
+  async removeAttachment(
+    attachment: ExamAttachment,
+    profileId?: string
+  ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
     const now = nowIso();
     await db.run(
-      'UPDATE attachments SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, attachment.id]
+      'UPDATE attachments SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ?;',
+      [now, now, attachment.id, activeProfileId]
     );
     await attachmentStorage.deleteFile(attachment.file_path);
   },
 
-  async deleteAttachment(attachment: ExamAttachment): Promise<void> {
-    await this.removeAttachment(attachment);
+  async deleteAttachment(
+    attachment: ExamAttachment,
+    profileId?: string
+  ): Promise<void> {
+    await this.removeAttachment(attachment, profileId);
   },
 
-  async delete(id: string): Promise<void> {
-    const exam = await this.getById(id);
+  async delete(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    const exam = await this.getById(id, activeProfileId);
     const now = nowIso();
 
     if (exam) {
       for (const att of exam.attachments) {
-        await this.removeAttachment(att);
+        await this.removeAttachment(att, activeProfileId);
       }
     }
 
     await db.run(
-      'UPDATE exams SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE exams SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ?;',
+      [now, now, id, activeProfileId]
     );
   },
 };
