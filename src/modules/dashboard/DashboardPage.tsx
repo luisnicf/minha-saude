@@ -301,48 +301,60 @@ export function DashboardPage() {
     : 'Sem medição recente';
 
   return (
-    <div className="space-y-6 px-4 pt-5 pb-8 sm:px-5">
+    <div className="space-y-6 px-4 pt-5 pb-6 sm:px-6 lg:pt-7">
       {/* =================================================================
-          CABEÇALHO CENTRALIZADO — CAPA DO PRONTUÁRIO PESSOAL
+          CABEÇALHO — CAPA DO PRONTUÁRIO PESSOAL (Mobile centrado / Desktop equilibrado)
          ================================================================= */}
-      <header className="flex flex-col items-center px-2 pt-2 pb-1 text-center">
-        <PatientAvatar
-          profileId={activeProfileId}
-          name={displayName}
-          accent={activeProfile?.avatar_accent ?? 'sage'}
-          size="hero"
-          editable
-        />
+      <header className="flex flex-col items-center px-2 pt-2 pb-1 text-center md:ms-glass-card md:flex-row md:items-center md:justify-between md:gap-5 md:rounded-2xl md:px-6 md:py-5 md:text-left">
+        <div className="flex flex-col items-center md:flex-row md:items-center md:gap-5">
+          <PatientAvatar
+            profileId={activeProfileId}
+            name={displayName}
+            accent={activeProfile?.avatar_accent ?? 'sage'}
+            size="hero"
+            editable
+          />
 
-        <div className="mt-4 max-w-md space-y-1">
-          <h1 className="font-display text-2xl leading-tight text-on-surface sm:text-3xl">
-            {displayName}
-          </h1>
+          <div className="mt-4 max-w-md space-y-1 md:mt-0">
+            <h1 className="font-display text-2xl leading-tight text-on-surface sm:text-3xl">
+              {displayName}
+            </h1>
 
-          <p className="text-sm font-medium text-on-surface-variant">
-            {ageYears !== null
-              ? `${ageYears} ${ageYears === 1 ? 'ano' : 'anos'}`
-              : 'Idade não informada'}
-            {id?.full_name &&
-            id?.social_name &&
-            id.full_name.toLowerCase() !== id.social_name.toLowerCase()
-              ? ` • ${id.full_name}`
-              : ''}
-          </p>
+            <p className="text-sm font-medium text-on-surface-variant">
+              {ageYears !== null
+                ? `${ageYears} ${ageYears === 1 ? 'ano' : 'anos'}`
+                : 'Idade não informada'}
+              {id?.full_name &&
+              id?.social_name &&
+              id.full_name.toLowerCase() !== id.social_name.toLowerCase()
+                ? ` • ${id.full_name}`
+                : ''}
+            </p>
+
+            {/* Indicador discreto de perfil ativo */}
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2 md:mt-2 md:justify-start">
+              <Link
+                to="/perfil"
+                aria-label="Gerenciar ou trocar perfil ativo"
+                className="ms-glass-subtle inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-semibold text-on-surface-variant transition-colors hover:bg-surface-container-lowest/90 hover:text-on-surface"
+              >
+                <Users className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>
+                  {activeProfile?.relationship_label || 'Titular'}
+                  {profiles.length > 1 ? ` • ${profiles.length} perfis` : ''}
+                </span>
+              </Link>
+            </div>
+          </div>
         </div>
 
-        {/* Indicador discreto de perfil ativo */}
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+        <div className="hidden items-center gap-2 md:flex">
           <Link
-            to="/perfil"
-            aria-label="Gerenciar ou trocar perfil ativo"
-            className="ms-glass-subtle inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-semibold text-on-surface-variant transition-colors hover:bg-surface-container-lowest/90 hover:text-on-surface"
+            to="/ficha-clinica"
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-full bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container"
           >
-            <Users className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>
-              {activeProfile?.relationship_label || 'Titular'}
-              {profiles.length > 1 ? ` • ${profiles.length} perfis` : ''}
-            </span>
+            <ClipboardList className="h-4 w-4" aria-hidden="true" />
+            <span>Abrir prontuário</span>
           </Link>
         </div>
       </header>

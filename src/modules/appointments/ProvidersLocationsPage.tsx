@@ -329,7 +329,7 @@ export function ProvidersLocationsPage() {
             <select
               value={locType}
               onChange={(e) => setLocType(e.target.value as LocationType)}
-              className="min-h-[44px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3 text-sm text-on-surface"
+              className="h-11 w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3 text-sm text-on-surface"
             >
               <option value="clinica">Clínica</option>
               <option value="hospital">Hospital</option>

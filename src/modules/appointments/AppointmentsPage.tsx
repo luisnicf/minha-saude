@@ -179,7 +179,7 @@ export function AppointmentsPage() {
             id="appointment-status-filter"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="min-h-[44px] rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 py-1.5 text-xs font-semibold text-on-surface"
+            className="h-11 rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 text-xs font-semibold text-on-surface"
           >
             <option value="all">Todos os status</option>
             <option value="agendada">Agendada</option>

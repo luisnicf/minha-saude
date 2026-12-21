@@ -52,6 +52,8 @@ export function OnboardingCanvas({
   );
 }
 
+const BRAND_LOGO_URL = `${import.meta.env.BASE_URL}brand-logo.png`;
+
 interface BrandWordmarkProps {
   variant?: 'hero' | 'compact';
 }
@@ -59,34 +61,22 @@ interface BrandWordmarkProps {
 export function BrandWordmark({ variant = 'hero' }: BrandWordmarkProps) {
   if (variant === 'compact') {
     return (
-      <div
-        className="inline-flex select-none flex-col items-start gap-1"
-        aria-label="Minha Saúde"
-      >
-        <span className="font-display text-xl tracking-tight text-[#083D2D]">
-          <span className="font-semibold">Minha</span>{' '}
-          <span className="font-medium text-[#0E6B4E]">Saúde</span>
-        </span>
-        <span
-          aria-hidden="true"
-          className="w-8 border-t-2 border-[#C8A45D]"
+      <div className="inline-flex select-none items-center">
+        <img
+          src={BRAND_LOGO_URL}
+          alt="Minha Saúde"
+          className="h-8 w-auto object-contain"
         />
       </div>
     );
   }
 
   return (
-    <div
-      className="inline-flex select-none flex-col items-center gap-2"
-      aria-label="Minha Saúde"
-    >
-      <span className="font-display text-4xl tracking-tight text-[#083D2D]">
-        <span className="font-semibold">Minha</span>{' '}
-        <span className="font-medium text-[#0E6B4E]">Saúde</span>
-      </span>
-      <span
-        aria-hidden="true"
-        className="w-16 border-t-2 border-[#C8A45D]"
+    <div className="inline-flex select-none flex-col items-center">
+      <img
+        src={BRAND_LOGO_URL}
+        alt="Minha Saúde"
+        className="h-14 w-auto object-contain sm:h-16"
       />
     </div>
   );

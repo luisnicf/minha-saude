@@ -325,6 +325,16 @@
     backdrop-filter: blur(22px);
   }
 
+  .ms-glass-dock {
+    background-color: var(--ms-glass-strong);
+    border: 1px solid var(--ms-glass-border);
+    box-shadow:
+      var(--ms-shadow-elevated),
+      inset 0 1px 0 var(--ms-glass-highlight);
+    -webkit-backdrop-filter: blur(24px) saturate(1.45);
+    backdrop-filter: blur(24px) saturate(1.45);
+  }
+
   .ms-glass-subtle {
     background-color: var(--ms-glass-subtle);
     border: 1px solid var(--ms-glass-border);
