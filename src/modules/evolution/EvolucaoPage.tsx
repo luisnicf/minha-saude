@@ -4,6 +4,9 @@ import { format, isValid, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import {
   Activity,
+  BookOpen,
+  Clock,
+  FileText,
   Moon,
   Pill,
   Plus,
@@ -12,6 +15,10 @@ import {
 } from 'lucide-react';
 import { TrendChart } from '../../shared/components/TrendChart';
 import { useProfile } from '../profile/ProfileProvider';
+import { examsRepository } from '../exams/repository';
+import type { ExamWithDetails } from '../exams/types';
+import { journalRepository } from '../journal/repository';
+import type { JournalEntry } from '../journal/types';
 import { moodRepository } from '../mood/repository';
 import { getMoodMeta, type MoodEntry } from '../mood/types';
 import { sleepRepository } from '../sleep/repository';
@@ -26,6 +33,7 @@ import { medicationsRepository } from '../medications/repository';
 import type { MedicationLog } from '../medications/types';
 
 type RangeDays = 7 | 30 | 90;
+type EvolutionTab = 'fisico' | 'sono' | 'humor' | 'rotina';
 
 function formatSafeIso(iso: string, pattern: string, withLocale = false): string {
   const parsed = parseISO(iso);
@@ -39,6 +47,7 @@ export function EvolucaoPage() {
   const { activeProfile, activeProfileId } = useProfile();
 
   const [days, setDays] = useState<RangeDays>(30);
+  const [activeTab, setActiveTab] = useState<EvolutionTab>('fisico');
   const [loading, setLoading] = useState(true);
   const [moods, setMoods] = useState<MoodEntry[]>([]);
   const [sleeps, setSleeps] = useState<SleepEntry[]>([]);
@@ -48,18 +57,30 @@ export function EvolucaoPage() {
   );
   const [heartRates, setHeartRates] = useState<HeartRateEntry[]>([]);
   const [medLogs, setMedLogs] = useState<MedicationLog[]>([]);
+  const [exams, setExams] = useState<ExamWithDetails[]>([]);
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
 
   const fetchEvolution = useCallback(async () => {
     try {
-      const [moodList, sleepList, weightList, bpList, hrList, logList] =
-        await Promise.all([
-          moodRepository.listEntries(days, activeProfileId),
-          sleepRepository.listEntries(days, activeProfileId),
-          physicalRepository.listWeights(activeProfileId),
-          physicalRepository.listBloodPressures(activeProfileId),
-          physicalRepository.listHeartRates(activeProfileId),
-          medicationsRepository.listLogs(500, activeProfileId),
-        ]);
+      const [
+        moodList,
+        sleepList,
+        weightList,
+        bpList,
+        hrList,
+        logList,
+        examList,
+        journalList,
+      ] = await Promise.all([
+        moodRepository.listEntries(days, activeProfileId),
+        sleepRepository.listEntries(days, activeProfileId),
+        physicalRepository.listWeights(activeProfileId),
+        physicalRepository.listBloodPressures(activeProfileId),
+        physicalRepository.listHeartRates(activeProfileId),
+        medicationsRepository.listLogs(500, activeProfileId),
+        examsRepository.listExams(activeProfileId),
+        journalRepository.listEntries(activeProfileId),
+      ]);
 
       const cutoffMs = Date.now() - days * 24 * 60 * 60 * 1000;
       const inRange = (iso: string) => {
@@ -75,6 +96,8 @@ export function EvolucaoPage() {
       setMedLogs(
         logList.filter((l) => inRange(l.taken_at || l.scheduled_for))
       );
+      setExams(examList);
+      setJournalEntries(journalList.filter((j) => inRange(j.recorded_at)));
     } catch (error) {
       console.error('Erro ao carregar evolução:', error);
     } finally {
@@ -161,68 +184,118 @@ export function EvolucaoPage() {
     };
   }, [bloodPressures]);
 
+  const showPhysical = activeTab === 'fisico';
+  const showSleep = activeTab === 'sono';
+  const showMood = activeTab === 'humor';
+  const showRoutine = activeTab === 'rotina';
+
   return (
-    <div className="space-y-6 px-5 pt-4 pb-24">
-      <header className="space-y-1">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
-            Leituras e tendências
-          </p>
-          <span className="rounded-full bg-surface-container-low px-3 py-1 text-xs font-semibold text-on-surface-variant">
-            {activeProfile?.name ?? 'Meu perfil'}
-          </span>
+    <div className="space-y-5 px-4 pt-4 pb-8 sm:px-5">
+      <header className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+              Saúde e Bem-estar
+            </p>
+            <h1 className="font-display text-2xl text-on-surface">Evolução</h1>
+          </div>
+          <Link
+            to="/historico"
+            className="ms-glass-subtle inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-on-surface hover:bg-surface-container-lowest/90"
+          >
+            <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+            <span>Linha do tempo</span>
+          </Link>
         </div>
-        <h1 className="font-display text-2xl text-on-surface">Evolução</h1>
-        <p className="text-sm text-on-surface-variant">
-          Acompanhe padrões de humor, sono, adesão a medicamentos e medidas
-          físicas ao longo do tempo.
+        <p className="text-xs leading-relaxed text-on-surface-variant">
+          Acompanhe saúde física, sono, humor e rotina de{' '}
+          <strong>{activeProfile?.name ?? 'seu perfil'}</strong> por categoria.
         </p>
       </header>
 
-      <div
-        role="group"
-        aria-label="Intervalo de análise"
-        className="flex gap-2"
-      >
-        {([7, 30, 90] as const).map((option) => {
-          const active = days === option;
-          return (
-            <button
-              key={option}
-              type="button"
-              onClick={() => {
-                if (option === days) return;
-                setLoading(true);
-                setDays(option);
-              }}
-              className={`min-h-[44px] rounded-full px-4 py-2 text-xs font-semibold font-tabular transition-colors ${
-                active
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'
-              }`}
-            >
-              {option} dias
-            </button>
-          );
-        })}
+      <div className="space-y-2.5">
+        {/* Abas exclusivas por categoria (exibe uma área por vez, sem sobrecarregar a rolagem) */}
+        <div
+          role="tablist"
+          aria-label="Categorias de Saúde e Bem-estar"
+          className="grid grid-cols-4 gap-1.5"
+        >
+          {(
+            [
+              { key: 'fisico', label: 'Física', icon: Activity },
+              { key: 'sono', label: 'Sono', icon: Moon },
+              { key: 'humor', label: 'Humor', icon: Smile },
+              { key: 'rotina', label: 'Rotina', icon: BookOpen },
+            ] as const
+          ).map((tab) => {
+            const IconComp = tab.icon;
+            const active = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.key)}
+                className={`flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-semibold transition-all ${
+                  active
+                    ? 'bg-primary text-primary-foreground shadow-soft'
+                    : 'ms-glass-subtle text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                <IconComp className="h-4 w-4" aria-hidden="true" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          role="group"
+          aria-label="Intervalo de análise"
+          className="ms-glass-subtle inline-flex rounded-full p-1"
+        >
+          {([7, 30, 90] as const).map((option) => {
+            const active = days === option;
+            return (
+              <button
+                key={option}
+                type="button"
+                onClick={() => {
+                  if (option === days) return;
+                  setLoading(true);
+                  setDays(option);
+                }}
+                className={`min-h-[36px] rounded-full px-3.5 py-1 text-xs font-semibold font-tabular transition-all ${
+                  active
+                    ? 'bg-tint-sage text-primary shadow-soft'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                {option} dias
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {loading ? (
         <div className="space-y-3">
-          {[1, 2, 3].map((n) => (
+          {[1, 2].map((n) => (
             <div
               key={n}
-              className="h-28 animate-pulse rounded-xl bg-surface-container-low"
+              className="ms-glass-card h-28 animate-pulse rounded-2xl"
             />
           ))}
         </div>
       ) : (
         <div className="space-y-4">
-          {/* Adesão a Medicamentos */}
-          <section
-            aria-label="Adesão a medicamentos"
-            className="rounded-xl bg-surface-container-low p-4 shadow-soft"
-          >
+          {/* Rotina e Bem-estar: Adesão a Medicamentos */}
+          {showRoutine && (
+            <section
+              aria-label="Adesão a medicamentos"
+              className="ms-glass-card rounded-2xl p-4"
+            >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-sage text-primary">
@@ -288,13 +361,15 @@ export function EvolucaoPage() {
                 Registre suas doses diárias para acompanhar sua taxa de adesão.
               </p>
             )}
-          </section>
+            </section>
+          )}
 
           {/* Humor */}
-          <section
-            aria-label="Panorama de humor"
-            className="rounded-xl bg-surface-container-low p-4 shadow-soft"
-          >
+          {showMood && (
+            <section
+              aria-label="Panorama de humor"
+              className="ms-glass-card rounded-2xl p-4"
+            >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-lavender text-secondary">
@@ -379,13 +454,15 @@ export function EvolucaoPage() {
                 Adicione registros de humor para visualizar médias e tendências.
               </p>
             )}
-          </section>
+            </section>
+          )}
 
           {/* Sono */}
-          <section
-            aria-label="Panorama de sono"
-            className="rounded-xl bg-surface-container-low p-4 shadow-soft"
-          >
+          {showSleep && (
+            <section
+              aria-label="Panorama de sono"
+              className="ms-glass-card rounded-2xl p-4"
+            >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-lavender text-secondary">
@@ -453,13 +530,15 @@ export function EvolucaoPage() {
                 descanso.
               </p>
             )}
-          </section>
+            </section>
+          )}
 
           {/* Saúde física */}
-          <section
-            aria-label="Panorama de saúde física"
-            className="rounded-xl bg-surface-container-low p-4 shadow-soft"
-          >
+          {showPhysical && (
+            <section
+              aria-label="Panorama de saúde física"
+              className="ms-glass-card rounded-2xl p-4"
+            >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-coral text-coral">
@@ -570,11 +649,118 @@ export function EvolucaoPage() {
                 </p>
               )}
             </div>
-          </section>
+            </section>
+          )}
+
+          {/* Exames e Rotina */}
+          {showRoutine && (
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <section
+                aria-label="Exames recentes"
+                className="ms-glass-card rounded-2xl p-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-tint-slate text-tertiary">
+                      <FileText className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-semibold text-on-surface">
+                        Exames ({exams.length})
+                      </h2>
+                      <p className="text-xs text-on-surface-variant">
+                        Resultados e anexos
+                      </p>
+                    </div>
+                  </div>
+                  <Link
+                    to="/exames"
+                    className="inline-flex min-h-[38px] items-center rounded-full bg-surface-container px-3 py-1.5 text-xs font-semibold text-tertiary hover:bg-surface-container-high"
+                  >
+                    Ver todos
+                  </Link>
+                </div>
+
+                {exams.length > 0 ? (
+                  <ul className="mt-3 space-y-2 text-xs">
+                    {exams.slice(0, 3).map((ex) => (
+                      <li
+                        key={ex.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-surface-container/70 px-3 py-2"
+                      >
+                        <span className="truncate font-semibold text-on-surface">
+                          {ex.name}
+                        </span>
+                        <span className="shrink-0 font-tabular text-on-surface-variant">
+                          {formatSafeIso(
+                            ex.performed_at || ex.requested_at || ex.created_at,
+                            'dd/MM/yyyy'
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-3 text-xs text-on-surface-variant">
+                    Nenhum exame registrado até o momento.
+                  </p>
+                )}
+              </section>
+
+              <section
+                aria-label="Rotina e diário"
+                className="ms-glass-card rounded-2xl p-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-tint-lavender text-secondary">
+                      <BookOpen className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-semibold text-on-surface">
+                        Rotina e diário ({journalEntries.length})
+                      </h2>
+                      <p className="text-xs text-on-surface-variant">
+                        Últimos {days} dias
+                      </p>
+                    </div>
+                  </div>
+                  <Link
+                    to="/diario"
+                    className="inline-flex min-h-[38px] items-center rounded-full bg-surface-container px-3 py-1.5 text-xs font-semibold text-secondary hover:bg-surface-container-high"
+                  >
+                    Abrir
+                  </Link>
+                </div>
+
+                {journalEntries.length > 0 ? (
+                  <ul className="mt-3 space-y-2 text-xs">
+                    {journalEntries.slice(0, 3).map((entry) => (
+                      <li
+                        key={entry.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-surface-container/70 px-3 py-2"
+                      >
+                        <span className="truncate font-semibold text-on-surface">
+                          {entry.title}
+                        </span>
+                        <span className="shrink-0 font-tabular text-on-surface-variant">
+                          {formatSafeIso(entry.recorded_at, 'dd/MM')}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-3 text-xs text-on-surface-variant">
+                    Nenhuma anotação de rotina neste período.
+                  </p>
+                )}
+              </section>
+            </div>
+          )}
 
           <section
             aria-label="Acompanhamento informativo"
-            className="flex items-start gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
+            className="ms-glass-subtle flex items-start gap-3 rounded-2xl p-4"
           >
             <TrendingUp
               className="mt-0.5 h-4 w-4 shrink-0 text-primary"

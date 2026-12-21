@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useAppLock } from '../../core/security/appLockProvider';
 import { Modal } from '../../shared/components/Modal';
+import { PatientAvatar } from '../../shared/components/PatientAvatar';
 import { useTheme } from '../../shared/theme/ThemeProvider';
 import { useProfile } from './ProfileProvider';
 import {
@@ -51,7 +52,7 @@ export function PerfilPage() {
   const { theme, toggleTheme } = useTheme();
   const isDark = theme === 'dark';
 
-  const { settings: lockSettings, lockNow } = useAppLock();
+  const { settings: lockSettings, biometricAvailable, lockNow } = useAppLock();
 
   const {
     profiles,
@@ -81,9 +82,6 @@ export function PerfilPage() {
   const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const activeAccentStyle =
-    PROFILE_ACCENT_STYLES[activeProfile?.avatar_accent ?? 'sage'].badge;
 
   async function handleCreateProfile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -162,68 +160,71 @@ export function PerfilPage() {
   }
 
   return (
-    <div className="space-y-6 px-5 pt-4 pb-24">
+    <div className="space-y-5 px-4 pt-4 pb-8 sm:px-5">
       <header className="space-y-1">
-        <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-          Perfis e preferências
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+          Identidade, segurança e preferências
         </p>
         <h1 className="font-display text-2xl text-on-surface">Perfil</h1>
-        <p className="text-sm text-on-surface-variant">
-          Gerencie perfis locais, bloqueio por PIN, módulos opcionais e
-          preferências do aparelho.
+        <p className="text-xs leading-relaxed text-on-surface-variant">
+          Foto e identificação, múltiplos perfis, PIN e biometria, backup
+          criptografado e preferências visuais.
         </p>
       </header>
 
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-xl bg-tint-coral p-3.5 text-xs font-semibold text-coral shadow-soft"
+          className="rounded-2xl bg-tint-coral p-3.5 text-xs font-semibold text-coral shadow-soft"
         >
           {errorMsg}
         </div>
       )}
 
-      {/* Perfil ativo */}
+      {/* Foto e Identificação do Paciente Ativo (Modern Glass) */}
       <section
-        aria-label="Perfil ativo"
-        className="flex items-center justify-between gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
+        aria-label="Foto e identificação do perfil ativo"
+        className="ms-glass-card flex flex-col items-center gap-4 rounded-2xl p-5 text-center sm:flex-row sm:items-center sm:justify-between sm:text-left"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-4">
-          <div
-            className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-full ${activeAccentStyle}`}
-          >
-            <UserCircle2 className="h-8 w-8" aria-hidden="true" />
-          </div>
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-col items-center gap-3.5 sm:flex-row sm:items-center">
+          <PatientAvatar
+            profileId={activeProfileId}
+            name={activeProfile?.name}
+            accent={activeProfile?.avatar_accent ?? 'sage'}
+            size="lg"
+            editable
+          />
+          <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
-              Perfil em uso
+              Perfil ativo
             </p>
-            <h2 className="truncate text-base font-semibold text-on-surface">
+            <h2 className="truncate font-display text-xl text-on-surface">
               {activeProfile?.name ?? 'Meu perfil'}
             </h2>
             <p className="text-xs text-on-surface-variant">
-              {activeProfile?.relationship_label
-                ? `${activeProfile.relationship_label} • `
-                : ''}
-              Armazenamento local offline-first
+              {activeProfile?.relationship_label ?? 'Titular'} • Armazenamento
+              local offline
+            </p>
+            <p className="mt-0.5 text-[11px] text-on-surface-variant">
+              Toque na foto para importar, substituir ou remover.
             </p>
           </div>
         </div>
 
         {activeProfile && (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-2">
             <Link
               to="/ficha-clinica"
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
             >
               <ClipboardList className="h-4 w-4" aria-hidden="true" />
-              <span>Ficha Clínica</span>
+              <span>Prontuário</span>
             </Link>
             <button
               type="button"
               onClick={() => startEditing(activeProfile)}
               aria-label="Editar perfil ativo"
-              className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-surface-container text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
+              className="flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center rounded-full bg-surface-container text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
             >
               <Edit3 className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -231,23 +232,27 @@ export function PerfilPage() {
         )}
       </section>
 
-      {/* Bloqueio por PIN */}
+      {/* Segurança: PIN e Biometria */}
       <section
-        aria-label="Bloqueio por PIN"
-        className="flex items-center justify-between gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
+        aria-label="Segurança, PIN e biometria"
+        className="ms-glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4"
       >
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-sage text-primary">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-tint-sage text-primary">
             <Lock className="h-5 w-5" aria-hidden="true" />
           </div>
           <div>
             <h2 className="text-sm font-semibold text-on-surface">
-              Bloqueio local por PIN
+              Segurança: PIN e Biometria
             </h2>
             <p className="text-xs text-on-surface-variant">
-              {lockSettings.hasPin
-                ? 'PIN de 6 dígitos ativo'
-                : 'Configure em Configurações gerais'}
+              {lockSettings.hasPin ? 'PIN de 6 dígitos ativo' : 'PIN pendente'}
+              {' • '}
+              {lockSettings.biometricEnabled && biometricAvailable
+                ? 'Biometria ativada'
+                : biometricAvailable
+                  ? 'Biometria disponível'
+                  : 'Desbloqueio por PIN'}
             </p>
           </div>
         </div>
@@ -257,16 +262,16 @@ export function PerfilPage() {
             <button
               type="button"
               onClick={lockNow}
-              className="min-h-[44px] rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-on-surface hover:bg-surface-container-high"
+              className="min-h-[42px] rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-on-surface hover:bg-surface-container-high"
             >
               Bloquear
             </button>
           )}
           <Link
             to="/configuracoes"
-            className="inline-flex min-h-[44px] items-center rounded-full bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground"
+            className="inline-flex min-h-[42px] items-center rounded-full bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
           >
-            {lockSettings.hasPin ? 'Ajustar' : 'Ativar'}
+            Gerenciar
           </Link>
         </div>
       </section>
@@ -274,7 +279,7 @@ export function PerfilPage() {
       {/* Seletor, criação, edição e exclusão de perfis */}
       <section
         aria-label="Perfis locais"
-        className="space-y-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
+        className="ms-glass-card space-y-3 rounded-2xl p-4"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -550,7 +555,7 @@ export function PerfilPage() {
       {/* Módulos opcionais (sem apagar histórico ao alternar) */}
       <section
         aria-label="Módulos opcionais do perfil"
-        className="space-y-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
+        className="ms-glass-card space-y-3 rounded-2xl p-4"
       >
         <div className="flex items-center gap-2">
           <Layers className="h-4 w-4 text-secondary" aria-hidden="true" />
@@ -604,7 +609,7 @@ export function PerfilPage() {
       {/* Preferência de tema */}
       <section
         aria-label="Aparência"
-        className="flex items-center justify-between gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
+        className="ms-glass-card flex items-center justify-between gap-3 rounded-2xl p-4"
       >
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-lavender text-secondary">
@@ -638,10 +643,10 @@ export function PerfilPage() {
       <section aria-label="Configurações e dados" className="space-y-2.5">
         <Link
           to="/cadastros"
-          className="flex min-h-[48px] items-center justify-between gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft transition-colors hover:bg-surface-container"
+          className="ms-glass-card flex min-h-[48px] items-center justify-between gap-3 rounded-2xl p-4 transition-colors hover:bg-surface-container-lowest/90"
         >
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-sage text-primary">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-tint-sage text-primary">
               <Building2 className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
@@ -658,18 +663,19 @@ export function PerfilPage() {
 
         <Link
           to="/configuracoes"
-          className="flex min-h-[48px] items-center justify-between gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft transition-colors hover:bg-surface-container"
+          className="ms-glass-card flex min-h-[48px] items-center justify-between gap-3 rounded-2xl p-4 transition-colors hover:bg-surface-container-lowest/90"
         >
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-slate text-tertiary">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-tint-slate text-tertiary">
               <Settings className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <p className="text-sm font-semibold text-on-surface">
-                Configurações gerais
+                Configurações, backup e restauração
               </p>
               <p className="text-xs text-on-surface-variant">
-                Notificações, backup JSON criptografado, restauração e limpeza
+                PIN, biometria, notificações, backup criptografado AES-GCM e
+                restauração
               </p>
             </div>
           </div>

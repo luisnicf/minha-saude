@@ -13,48 +13,60 @@
     --ms-z-modal: 55;
     --ms-z-lock-overlay: 70;
     --ms-z-lock-modal: 80;
-    --ms-backdrop-bg: rgba(29, 27, 24, 0.52);
+    --ms-backdrop-bg: rgba(16, 26, 22, 0.48);
+
+    /* Superfícies Modern Glass (Tema Claro) */
+    --ms-glass-bg: rgba(255, 255, 255, 0.74);
+    --ms-glass-strong: rgba(255, 255, 255, 0.88);
+    --ms-glass-subtle: rgba(242, 247, 244, 0.68);
+    --ms-glass-border: rgba(31, 91, 66, 0.12);
+    --ms-glass-highlight: rgba(255, 255, 255, 0.85);
+    --ms-canvas-gradient:
+      radial-gradient(circle at 14% 8%, rgba(45, 117, 86, 0.11), transparent 44%),
+      radial-gradient(circle at 86% 14%, rgba(92, 128, 150, 0.09), transparent 40%),
+      radial-gradient(circle at 50% 92%, rgba(31, 91, 66, 0.06), transparent 50%),
+      linear-gradient(180deg, #F3F7F4 0%, #F8FAF8 52%, #F1F5F2 100%);
 
     /* Tints categóricos (HEX + canais RGB para suporte a modificadores de opacidade) */
-    --ms-sage-tint: #E3F2E6;
-    --ms-sage-tint-rgb: 227 242 230;
-    --ms-lavender-tint: #EFEBF8;
-    --ms-lavender-tint-rgb: 239 235 248;
-    --ms-slate-tint: #E6EFF5;
-    --ms-slate-tint-rgb: 230 239 245;
+    --ms-sage-tint: #DFF0E6;
+    --ms-sage-tint-rgb: 223 240 230;
+    --ms-lavender-tint: #ECE8F8;
+    --ms-lavender-tint-rgb: 236 232 248;
+    --ms-slate-tint: #E2EEF5;
+    --ms-slate-tint-rgb: 226 238 245;
     --ms-coral-tint: #FCE8E2;
     --ms-coral-tint-rgb: 252 232 226;
 
-    /* Semântica de marca e categorias (Tema Claro) */
-    --ms-primary: #36533C;
-    --ms-primary-rgb: 54 83 60;
+    /* Semântica de marca e categorias — Modern Glass Verde Sofisticado (Tema Claro) */
+    --ms-primary: #1F5B42;
+    --ms-primary-rgb: 31 91 66;
     --ms-on-primary: #FFFFFF;
     --ms-on-primary-rgb: 255 255 255;
-    --ms-primary-container: #4D6B53;
-    --ms-primary-container-rgb: 77 107 83;
-    --ms-on-primary-container: #C8EACC;
-    --ms-on-primary-container-rgb: 200 234 204;
+    --ms-primary-container: #2B7255;
+    --ms-primary-container-rgb: 43 114 85;
+    --ms-on-primary-container: #D4F0E2;
+    --ms-on-primary-container-rgb: 212 240 226;
 
-    --ms-secondary: #605888;
-    --ms-secondary-rgb: 96 88 136;
+    --ms-secondary: #5B5486;
+    --ms-secondary-rgb: 91 84 134;
     --ms-on-secondary: #FFFFFF;
     --ms-on-secondary-rgb: 255 255 255;
-    --ms-secondary-container: #D2C8FF;
-    --ms-secondary-container-rgb: 210 200 255;
-    --ms-on-secondary-container: #595281;
-    --ms-on-secondary-container-rgb: 89 82 129;
+    --ms-secondary-container: #D6CEFF;
+    --ms-secondary-container-rgb: 214 206 255;
+    --ms-on-secondary-container: #4E4775;
+    --ms-on-secondary-container-rgb: 78 71 117;
 
-    --ms-tertiary: #3A4F5F;
-    --ms-tertiary-rgb: 58 79 95;
+    --ms-tertiary: #315264;
+    --ms-tertiary-rgb: 49 82 100;
     --ms-on-tertiary: #FFFFFF;
     --ms-on-tertiary-rgb: 255 255 255;
-    --ms-tertiary-container: #526778;
-    --ms-tertiary-container-rgb: 82 103 120;
-    --ms-on-tertiary-container: #CFE5F9;
-    --ms-on-tertiary-container-rgb: 207 229 249;
+    --ms-tertiary-container: #496B7E;
+    --ms-tertiary-container-rgb: 73 107 126;
+    --ms-on-tertiary-container: #D2E8F6;
+    --ms-on-tertiary-container-rgb: 210 232 246;
 
-    --ms-coral: #9B442A;
-    --ms-coral-rgb: 155 68 42;
+    --ms-coral: #A1432B;
+    --ms-coral-rgb: 161 67 43;
     --ms-on-coral: #FFFFFF;
     --ms-on-coral-rgb: 255 255 255;
     --ms-coral-container: #FFDBD1;
@@ -63,12 +75,12 @@
     --ms-on-coral-container-rgb: 59 9 0;
 
     /* Estados */
-    --ms-success: #2E6F40;
-    --ms-success-rgb: 46 111 64;
+    --ms-success: #1E6B47;
+    --ms-success-rgb: 30 107 71;
     --ms-warning: #A36200;
     --ms-warning-rgb: 163 98 0;
-    --ms-error: #BA1A1A;
-    --ms-error-rgb: 186 26 26;
+    --ms-error: #B91C1C;
+    --ms-error-rgb: 185 28 28;
     --ms-on-error: #FFFFFF;
     --ms-on-error-rgb: 255 255 255;
     --ms-error-container: #FFDAD6;
@@ -77,92 +89,105 @@
     --ms-on-error-container-rgb: 147 0 10;
 
     /* Superfícies em camadas (Tema Claro) */
-    --ms-background: #FEF9F2;
-    --ms-background-rgb: 254 249 242;
-    --ms-on-background: #1D1B18;
-    --ms-on-background-rgb: 29 27 24;
-    --ms-surface: #FEF9F2;
-    --ms-surface-rgb: 254 249 242;
-    --ms-surface-dim: #DED9D3;
-    --ms-surface-dim-rgb: 222 217 211;
-    --ms-surface-bright: #FEF9F2;
-    --ms-surface-bright-rgb: 254 249 242;
+    --ms-background: #F4F7F4;
+    --ms-background-rgb: 244 247 244;
+    --ms-on-background: #151E1A;
+    --ms-on-background-rgb: 21 30 26;
+    --ms-surface: #F4F7F4;
+    --ms-surface-rgb: 244 247 244;
+    --ms-surface-dim: #DCE3DE;
+    --ms-surface-dim-rgb: 220 227 222;
+    --ms-surface-bright: #FFFFFF;
+    --ms-surface-bright-rgb: 255 255 255;
     --ms-surface-container-lowest: #FFFFFF;
     --ms-surface-container-lowest-rgb: 255 255 255;
-    --ms-surface-container-low: #F8F3EC;
-    --ms-surface-container-low-rgb: 248 243 236;
-    --ms-surface-container: #F2EDE7;
-    --ms-surface-container-rgb: 242 237 231;
-    --ms-surface-container-high: #ECE7E1;
-    --ms-surface-container-high-rgb: 236 231 225;
-    --ms-surface-container-highest: #E7E2DC;
-    --ms-surface-container-highest-rgb: 231 226 220;
-    --ms-on-surface: #1D1B18;
-    --ms-on-surface-rgb: 29 27 24;
-    --ms-surface-variant: #DEE4DB;
-    --ms-surface-variant-rgb: 222 228 219;
-    --ms-on-surface-variant: #424842;
-    --ms-on-surface-variant-rgb: 66 72 66;
+    --ms-surface-container-low: #F9FBF9;
+    --ms-surface-container-low-rgb: 249 251 249;
+    --ms-surface-container: #EDF2EE;
+    --ms-surface-container-rgb: 237 242 238;
+    --ms-surface-container-high: #E4ECE7;
+    --ms-surface-container-high-rgb: 228 236 231;
+    --ms-surface-container-highest: #DBE5DF;
+    --ms-surface-container-highest-rgb: 219 229 223;
+    --ms-on-surface: #151E1A;
+    --ms-on-surface-rgb: 21 30 26;
+    --ms-surface-variant: #DDE6E0;
+    --ms-surface-variant-rgb: 221 230 224;
+    --ms-on-surface-variant: #44534B;
+    --ms-on-surface-variant-rgb: 68 83 75;
 
     /* Bordas e superfícies inversas */
-    --ms-outline: #6F756F;
-    --ms-outline-rgb: 111 117 111;
-    --ms-outline-variant: #C2C8C0;
-    --ms-outline-variant-rgb: 194 200 192;
-    --ms-inverse-surface: #32302C;
-    --ms-inverse-surface-rgb: 50 48 44;
-    --ms-inverse-on-surface: #F5F0EA;
-    --ms-inverse-on-surface-rgb: 245 240 234;
-    --ms-inverse-primary: #AECFB2;
-    --ms-inverse-primary-rgb: 174 207 178;
+    --ms-outline: #6B7B72;
+    --ms-outline-rgb: 107 123 114;
+    --ms-outline-variant: #C2D0C7;
+    --ms-outline-variant-rgb: 194 208 199;
+    --ms-inverse-surface: #1D2823;
+    --ms-inverse-surface-rgb: 29 40 35;
+    --ms-inverse-on-surface: #F1F6F3;
+    --ms-inverse-on-surface-rgb: 241 246 243;
+    --ms-inverse-primary: #8AD7B5;
+    --ms-inverse-primary-rgb: 138 215 181;
 
-    /* Elevação ambiental suave */
-    --ms-shadow-soft: 0 4px 20px rgba(29, 27, 24, 0.04);
-    --ms-shadow-elevated: 0 12px 32px rgba(29, 27, 24, 0.14);
-    --ms-focus-ring: #36533C;
+    /* Elevação Modern Glass */
+    --ms-shadow-soft: 0 6px 24px rgba(17, 36, 26, 0.055), 0 1px 2px rgba(17, 36, 26, 0.04);
+    --ms-shadow-elevated: 0 14px 38px rgba(17, 36, 26, 0.13), 0 2px 6px rgba(17, 36, 26, 0.06);
+    --ms-shadow-glass: 0 10px 32px rgba(17, 36, 26, 0.075), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+    --ms-focus-ring: #1F5B42;
   }
 
   .dark {
     color-scheme: dark;
-    --ms-backdrop-bg: rgba(8, 7, 6, 0.72);
+    --ms-backdrop-bg: rgba(5, 9, 7, 0.74);
+
+    /* Superfícies Modern Glass (Tema Escuro) */
+    --ms-glass-bg: rgba(21, 30, 26, 0.72);
+    --ms-glass-strong: rgba(24, 34, 30, 0.88);
+    --ms-glass-subtle: rgba(28, 39, 34, 0.62);
+    --ms-glass-border: rgba(160, 218, 190, 0.13);
+    --ms-glass-highlight: rgba(255, 255, 255, 0.08);
+    --ms-canvas-gradient:
+      radial-gradient(circle at 16% 8%, rgba(56, 152, 110, 0.14), transparent 44%),
+      radial-gradient(circle at 86% 16%, rgba(82, 128, 156, 0.11), transparent 40%),
+      radial-gradient(circle at 50% 94%, rgba(36, 108, 78, 0.09), transparent 50%),
+      linear-gradient(180deg, #0D1311 0%, #101714 55%, #0B100E 100%);
 
     /* Tints categóricos adaptados ao escuro */
-    --ms-sage-tint: #203224;
-    --ms-sage-tint-rgb: 32 50 36;
-    --ms-lavender-tint: #2B2642;
-    --ms-lavender-tint-rgb: 43 38 66;
-    --ms-slate-tint: #1E2C36;
-    --ms-slate-tint-rgb: 30 44 54;
-    --ms-coral-tint: #3D1F17;
-    --ms-coral-tint-rgb: 61 31 23;
+    --ms-sage-tint: #173024;
+    --ms-sage-tint-rgb: 23 48 36;
+    --ms-lavender-tint: #26233E;
+    --ms-lavender-tint-rgb: 38 35 62;
+    --ms-slate-tint: #192B36;
+    --ms-slate-tint-rgb: 25 43 54;
+    --ms-coral-tint: #3D1F18;
+    --ms-coral-tint-rgb: 61 31 24;
 
     /* Semântica de marca e categorias (Tema Escuro) */
-    --ms-primary: #AECFB2;
-    --ms-primary-rgb: 174 207 178;
-    --ms-on-primary: #1A3622;
-    --ms-on-primary-rgb: 26 54 34;
-    --ms-primary-container: #4D6B53;
-    --ms-primary-container-rgb: 77 107 83;
-    --ms-on-primary-container: #C8EACC;
-    --ms-on-primary-container-rgb: 200 234 204;
+    --ms-primary: #7FD3AE;
+    --ms-primary-rgb: 127 211 174;
+    --ms-on-primary: #0B2A1D;
+    --ms-on-primary-rgb: 11 42 29;
+    --ms-primary-container: #2C6F52;
+    --ms-primary-container-rgb: 44 111 82;
+    --ms-on-primary-container: #D4F0E2;
+    --ms-on-primary-container-rgb: 212 240 226;
 
-    --ms-secondary: #C9C0F7;
-    --ms-secondary-rgb: 201 192 247;
-    --ms-on-secondary: #312A57;
-    --ms-on-secondary-rgb: 49 42 87;
-    --ms-secondary-container: #48406F;
-    --ms-secondary-container-rgb: 72 64 111;
-    --ms-on-secondary-container: #B8AEE4;
-    --ms-on-secondary-container-rgb: 184 174 228;
+    --ms-secondary: #C8BFF8;
+    --ms-secondary-rgb: 200 191 248;
+    --ms-on-secondary: #2D2652;
+    --ms-on-secondary-rgb: 45 38 82;
+    --ms-secondary-container: #453E6E;
+    --ms-secondary-container-rgb: 69 62 110;
+    --ms-on-secondary-container: #E0DAFF;
+    --ms-on-secondary-container-rgb: 224 218 255;
 
-    --ms-tertiary: #B3C9DC;
-    --ms-tertiary-rgb: 179 201 220;
-    --ms-on-tertiary: #1E3342;
-    --ms-on-tertiary-rgb: 30 51 66;
-    --ms-tertiary-container: #526778;
-    --ms-tertiary-container-rgb: 82 103 120;
-    --ms-on-tertiary-container: #CFE5F9;
-    --ms-on-tertiary-container-rgb: 207 229 249;
+    --ms-tertiary: #A7CBE0;
+    --ms-tertiary-rgb: 167 203 224;
+    --ms-on-tertiary: #162E3C;
+    --ms-on-tertiary-rgb: 22 46 60;
+    --ms-tertiary-container: #395B6E;
+    --ms-tertiary-container-rgb: 57 91 110;
+    --ms-on-tertiary-container: #D2E8F6;
+    --ms-on-tertiary-container-rgb: 210 232 246;
 
     --ms-coral: #FFB5A0;
     --ms-coral-rgb: 255 181 160;
@@ -174,10 +199,10 @@
     --ms-on-coral-container-rgb: 255 219 209;
 
     /* Estados */
-    --ms-success: #538962;
-    --ms-success-rgb: 83 137 98;
-    --ms-warning: #AB7118;
-    --ms-warning-rgb: 171 113 24;
+    --ms-success: #5DC593;
+    --ms-success-rgb: 93 197 147;
+    --ms-warning: #E09F3E;
+    --ms-warning-rgb: 224 159 62;
     --ms-error: #FFB4AB;
     --ms-error-rgb: 255 180 171;
     --ms-on-error: #690005;
@@ -188,49 +213,50 @@
     --ms-on-error-container-rgb: 255 218 214;
 
     /* Superfícies em camadas (Tema Escuro) */
-    --ms-background: #141310;
-    --ms-background-rgb: 20 19 16;
-    --ms-on-background: #E7E2DC;
-    --ms-on-background-rgb: 231 226 220;
-    --ms-surface: #141310;
-    --ms-surface-rgb: 20 19 16;
-    --ms-surface-dim: #141310;
-    --ms-surface-dim-rgb: 20 19 16;
-    --ms-surface-bright: #3B3935;
-    --ms-surface-bright-rgb: 59 57 53;
-    --ms-surface-container-lowest: #0F0E0B;
-    --ms-surface-container-lowest-rgb: 15 14 11;
-    --ms-surface-container-low: #1D1B18;
-    --ms-surface-container-low-rgb: 29 27 24;
-    --ms-surface-container: #211F1C;
-    --ms-surface-container-rgb: 33 31 28;
-    --ms-surface-container-high: #2B2A26;
-    --ms-surface-container-high-rgb: 43 42 38;
-    --ms-surface-container-highest: #363530;
-    --ms-surface-container-highest-rgb: 54 53 48;
-    --ms-on-surface: #E7E2DC;
-    --ms-on-surface-rgb: 231 226 220;
-    --ms-surface-variant: #424842;
-    --ms-surface-variant-rgb: 66 72 66;
-    --ms-on-surface-variant: #C2C8C0;
-    --ms-on-surface-variant-rgb: 194 200 192;
+    --ms-background: #0D1311;
+    --ms-background-rgb: 13 19 17;
+    --ms-on-background: #E6EFEA;
+    --ms-on-background-rgb: 230 239 234;
+    --ms-surface: #0D1311;
+    --ms-surface-rgb: 13 19 17;
+    --ms-surface-dim: #0B100E;
+    --ms-surface-dim-rgb: 11 16 14;
+    --ms-surface-bright: #2A3631;
+    --ms-surface-bright-rgb: 42 54 49;
+    --ms-surface-container-lowest: #121A17;
+    --ms-surface-container-lowest-rgb: 18 26 23;
+    --ms-surface-container-low: #17211D;
+    --ms-surface-container-low-rgb: 23 33 29;
+    --ms-surface-container: #1D2924;
+    --ms-surface-container-rgb: 29 41 36;
+    --ms-surface-container-high: #25332D;
+    --ms-surface-container-high-rgb: 37 51 45;
+    --ms-surface-container-highest: #2F3E38;
+    --ms-surface-container-highest-rgb: 47 62 56;
+    --ms-on-surface: #E6EFEA;
+    --ms-on-surface-rgb: 230 239 234;
+    --ms-surface-variant: #34443D;
+    --ms-surface-variant-rgb: 52 68 61;
+    --ms-on-surface-variant: #B1C2B9;
+    --ms-on-surface-variant-rgb: 177 194 185;
 
     /* Bordas e superfícies inversas */
-    --ms-outline: #8C928B;
-    --ms-outline-rgb: 140 146 139;
-    --ms-outline-variant: #424842;
-    --ms-outline-variant-rgb: 66 72 66;
-    --ms-inverse-surface: #E7E2DC;
-    --ms-inverse-surface-rgb: 231 226 220;
-    --ms-inverse-on-surface: #32302C;
-    --ms-inverse-on-surface-rgb: 50 48 44;
-    --ms-inverse-primary: #47654E;
-    --ms-inverse-primary-rgb: 71 101 78;
+    --ms-outline: #7D9186;
+    --ms-outline-rgb: 125 145 134;
+    --ms-outline-variant: #2F4038;
+    --ms-outline-variant-rgb: 47 64 56;
+    --ms-inverse-surface: #E6EFEA;
+    --ms-inverse-surface-rgb: 230 239 234;
+    --ms-inverse-on-surface: #1A2420;
+    --ms-inverse-on-surface-rgb: 26 36 32;
+    --ms-inverse-primary: #2B7255;
+    --ms-inverse-primary-rgb: 43 114 85;
 
-    /* Elevação ambiental suave */
-    --ms-shadow-soft: 0 4px 20px rgba(0, 0, 0, 0.28);
-    --ms-shadow-elevated: 0 12px 36px rgba(0, 0, 0, 0.52);
-    --ms-focus-ring: #AECFB2;
+    /* Elevação Modern Glass */
+    --ms-shadow-soft: 0 6px 24px rgba(0, 0, 0, 0.30);
+    --ms-shadow-elevated: 0 16px 40px rgba(0, 0, 0, 0.56);
+    --ms-shadow-glass: 0 12px 32px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --ms-focus-ring: #7FD3AE;
   }
 
   html {
@@ -242,6 +268,8 @@
 
   body {
     background-color: var(--ms-background);
+    background-image: var(--ms-canvas-gradient);
+    background-attachment: fixed;
     color: var(--ms-on-background);
     @apply antialiased transition-colors duration-200;
   }
@@ -272,10 +300,42 @@
     box-shadow: var(--ms-shadow-elevated);
   }
 
+  .shadow-glass {
+    box-shadow: var(--ms-shadow-glass);
+  }
+
+  .ms-app-canvas {
+    background-color: var(--ms-background);
+    background-image: var(--ms-canvas-gradient);
+  }
+
+  .ms-glass-card {
+    background-color: var(--ms-glass-bg);
+    border: 1px solid var(--ms-glass-border);
+    box-shadow: var(--ms-shadow-glass);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+
+  .ms-glass-strong {
+    background-color: var(--ms-glass-strong);
+    border: 1px solid var(--ms-glass-border);
+    box-shadow: var(--ms-shadow-elevated);
+    -webkit-backdrop-filter: blur(22px);
+    backdrop-filter: blur(22px);
+  }
+
+  .ms-glass-subtle {
+    background-color: var(--ms-glass-subtle);
+    border: 1px solid var(--ms-glass-border);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+
   .ms-modal-backdrop {
     background-color: var(--ms-backdrop-bg);
-    -webkit-backdrop-filter: blur(6px);
-    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
   }
 }
 

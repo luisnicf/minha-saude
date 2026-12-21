@@ -188,7 +188,7 @@ export function AppLockOverlay() {
       role="dialog"
       aria-modal="true"
       aria-label="Aplicativo bloqueado"
-      className="fixed inset-0 z-lock-overlay flex flex-col items-center justify-center overflow-y-auto overscroll-contain bg-background px-6 pt-[calc(2rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] text-on-background"
+      className="ms-app-canvas fixed inset-0 z-lock-overlay flex flex-col items-center justify-center overflow-y-auto overscroll-contain px-6 pt-[calc(2rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] text-on-background"
     >
       <div className="w-full max-w-xs space-y-6 text-center">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-tint-sage text-primary shadow-soft">

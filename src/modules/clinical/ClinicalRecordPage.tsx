@@ -15,6 +15,7 @@ import {
   UserRound,
   Users,
 } from 'lucide-react';
+import { PatientAvatar } from '../../shared/components/PatientAvatar';
 import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
 import { physicalRepository } from '../physical/repository';
 import { useProfile } from '../profile/ProfileProvider';
@@ -292,25 +293,43 @@ export function ClinicalRecordPage() {
 
   const accentBadge =
     PROFILE_ACCENT_STYLES[activeProfile?.avatar_accent ?? 'sage'].badge;
+  const headerDisplayName =
+    readyBundle?.identification?.social_name ||
+    readyBundle?.identification?.full_name ||
+    activeProfile?.name ||
+    'Meu prontuário';
 
   return (
-    <div className="space-y-5 px-5 pt-4 pb-24">
-      <header className="space-y-2">
+    <div className="space-y-5 px-4 pt-4 pb-8 sm:px-5">
+      <header className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-primary">
-            <ClipboardList className="h-4 w-4" aria-hidden="true" />
-            <span>Prontuário pessoal</span>
+          <div className="flex items-center gap-2">
+            <PatientAvatar
+              profileId={activeProfileId}
+              name={headerDisplayName}
+              accent={activeProfile?.avatar_accent ?? 'sage'}
+              size="sm"
+            />
+            <div>
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-primary">
+                <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Prontuário pessoal</span>
+              </div>
+              <h1 className="font-display text-2xl leading-tight text-on-surface">
+                Prontuário
+              </h1>
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
             <Link
               to="/perfil"
-              aria-label="Trocar perfil da ficha clínica"
+              aria-label="Trocar perfil do prontuário"
               className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${accentBadge}`}
             >
               <UserCircle2 className="h-4 w-4" aria-hidden="true" />
-              <span className="max-w-[130px] truncate">
-                {activeProfile?.name ?? 'Meu perfil'}
+              <span className="max-w-[110px] truncate">
+                {headerDisplayName}
               </span>
             </Link>
 
@@ -329,20 +348,16 @@ export function ClinicalRecordPage() {
           </div>
         </div>
 
-        <div>
-          <h1 className="font-display text-2xl text-on-surface">
-            Ficha Clínica
-          </h1>
-          <p className="text-xs text-on-surface-variant">
-            Histórico estruturado, diagnósticos, alergias, medicamentos e resumo
-            em PDF prontos para levar às consultas.
-          </p>
-        </div>
+        <p className="text-xs leading-relaxed text-on-surface-variant">
+          Identificação, tipo sanguíneo, alergias, reações adversas,
+          diagnósticos, cirurgias, internações, histórico familiar, contato de
+          emergência e resumo clínico em PDF.
+        </p>
       </header>
 
       {/* Navegação por seções independentes */}
       <nav
-        aria-label="Seções da Ficha Clínica"
+        aria-label="Seções do Prontuário"
         className="flex gap-2 overflow-x-auto pb-1"
       >
         {navItems.map((item) => {
@@ -354,10 +369,10 @@ export function ClinicalRecordPage() {
               type="button"
               aria-current={active ? 'page' : undefined}
               onClick={() => handleSelectSection(item.key)}
-              className={`inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition-all duration-150 ${
                 active
                   ? 'bg-primary text-primary-foreground shadow-soft'
-                  : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
+                  : 'ms-glass-subtle text-on-surface-variant hover:bg-surface-container-lowest/90 hover:text-on-surface'
               }`}
             >
               <IconComp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

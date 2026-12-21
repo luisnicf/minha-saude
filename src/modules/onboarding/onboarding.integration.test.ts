@@ -112,6 +112,7 @@ const { medicationsRepository } = await import('../medications/repository');
 const { appointmentsRepository } = await import('../appointments/repository');
 const { backupService } = await import('../settings/backupService');
 const { onboardingService } = await import('./onboardingService');
+const { profilePhotoService } = await import('../profile/profilePhotoService');
 
 let sqlJsPromise: ReturnType<typeof initSqlJs> | null = null;
 
@@ -537,6 +538,47 @@ describe('Reestruturação — Prontuário Pessoal Individualizado, Migração v
     expect(state.deviceOnboardingCompleted).toBe(true);
     // Sem PIN no dispositivo/backup -> exige apenas definir o PIN obrigatório
     expect(state.mode).toBe('pin_only');
+  });
+
+  it('8. Foto de perfil offline: importar, substituir, remover, isolar por perfil e preservar no backup', async () => {
+    const dependent = await profilesRepository.createProfile({
+      name: 'Dependente Foto',
+      relationship_label: 'Filho',
+    });
+
+    const photo1 = new File([new Uint8Array([1, 2, 3, 4])], 'foto1.jpg', {
+      type: 'image/jpeg',
+    });
+    const photo2 = new File([new Uint8Array([5, 6, 7, 8, 9])], 'foto2.jpg', {
+      type: 'image/jpeg',
+    });
+
+    await profilePhotoService.savePhoto(DEFAULT_PROFILE_ID, photo1);
+    const saved1 = await profilePhotoService.getPhotoBlob(DEFAULT_PROFILE_ID);
+    expect(saved1).not.toBeNull();
+    expect(saved1?.size).toBe(4);
+
+    // Isolamento rigoroso: dependente não herda foto do titular
+    expect(await profilePhotoService.getPhotoBlob(dependent.id)).toBeNull();
+
+    // Substituir foto substitui registro e remove o arquivo anterior
+    await profilePhotoService.savePhoto(DEFAULT_PROFILE_ID, photo2);
+    const saved2 = await profilePhotoService.getPhotoBlob(DEFAULT_PROFILE_ID);
+    expect(saved2?.size).toBe(5);
+
+    // Backup e restauração preservam a foto local do paciente
+    const exported = await backupService.exportAllData();
+    await backupService.clearAllData();
+    expect(await profilePhotoService.getPhotoBlob(DEFAULT_PROFILE_ID)).toBeNull();
+
+    await backupService.importAllData(exported);
+    const restoredPhoto = await profilePhotoService.getPhotoBlob(DEFAULT_PROFILE_ID);
+    expect(restoredPhoto).not.toBeNull();
+    expect(restoredPhoto?.size).toBe(5);
+
+    // Remover foto
+    await profilePhotoService.removePhoto(DEFAULT_PROFILE_ID);
+    expect(await profilePhotoService.getPhotoBlob(DEFAULT_PROFILE_ID)).toBeNull();
   });
 });
 

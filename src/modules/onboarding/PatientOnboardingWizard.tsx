@@ -34,7 +34,7 @@ export function PatientOnboardingWizard({
   const currentIdx = WIZARD_STEPS.findIndex((s) => s.key === step);
 
   return (
-    <div className="min-h-screen bg-background px-5 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] text-on-background">
+    <div className="ms-app-canvas min-h-screen px-5 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] text-on-background">
       <div className="mx-auto max-w-lg space-y-5">
         <header className="space-y-3">
           <div className="flex items-center justify-between gap-2">

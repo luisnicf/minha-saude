@@ -221,6 +221,7 @@ function AppLockGate({ routerBase }: { routerBase: string | undefined }) {
 
               <Route path="historico" element={<TimelinePage />} />
               <Route path="ficha-clinica" element={<ClinicalRecordPage />} />
+              <Route path="prontuario" element={<ClinicalRecordPage />} />
               <Route path="configuracoes" element={<SettingsPage />} />
               <Route
                 path="configuracoes/resumo-consulta"

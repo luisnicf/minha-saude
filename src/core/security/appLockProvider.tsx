@@ -4,7 +4,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -38,38 +37,19 @@ interface AppLockContextValue {
 
 const AppLockContext = createContext<AppLockContextValue | null>(null);
 
-// Permite suprimir temporariamente o auto-bloqueio (0s) durante fluxos
-// intencionais que abrem atividades externas no Android (seletor de arquivos / Share Sheet).
-let autoLockSuppressedUntilMs = 0;
-let activeExternalActions = 0;
-
+// Mantidos por compatibilidade com fluxos externos (File Picker / Share Sheet).
+// Com o bloqueio inteligente por sessão, transições de segundo plano já não rebloqueiam o app.
 // oxlint-disable-next-line react/only-export-components
-export function suppressAutoLockTemporarily(durationMs = 60_000): void {
-  const target = Date.now() + Math.max(1_000, Math.min(durationMs, 180_000));
-  if (target > autoLockSuppressedUntilMs) {
-    autoLockSuppressedUntilMs = target;
-  }
+export function suppressAutoLockTemporarily(_durationMs = 60_000): void {
+  // No-op intencional: sessão autenticada permanece ativa em segundo plano.
 }
 
 // oxlint-disable-next-line react/only-export-components
 export async function withAutoLockSuppressed<T>(
   action: () => Promise<T>,
-  graceAfterMs = 1_500
+  _graceAfterMs = 1_500
 ): Promise<T> {
-  activeExternalActions += 1;
-  suppressAutoLockTemporarily(120_000);
-  try {
-    return await action();
-  } finally {
-    activeExternalActions = Math.max(0, activeExternalActions - 1);
-    if (activeExternalActions === 0) {
-      autoLockSuppressedUntilMs = Date.now() + graceAfterMs;
-    }
-  }
-}
-
-function isAutoLockSuppressedNow(): boolean {
-  return activeExternalActions > 0 || Date.now() < autoLockSuppressedUntilMs;
+  return action();
 }
 
 export function AppLockProvider({ children }: { children: ReactNode }) {
@@ -85,8 +65,6 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
   const [isLocked, setIsLocked] = useState<boolean>(true);
   const [initializing, setInitializing] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(true);
-  const backgroundAtRef = useRef<number | null>(null);
-  const suppressedHideRef = useRef<boolean>(false);
 
   const loadSecurityState = useCallback(
     async (options?: RefreshSecurityOptions) => {
@@ -133,58 +111,10 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     void Promise.resolve().then(() => loadSecurityState());
   }, [loadSecurityState]);
 
-  const handleBackgroundTransition = useCallback(() => {
-    if (!settings.hasPin) return;
-    if (isAutoLockSuppressedNow()) {
-      suppressedHideRef.current = true;
-      backgroundAtRef.current = null;
-      return;
-    }
-    suppressedHideRef.current = false;
-    if (settings.autoLockSeconds === 0) {
-      setIsLocked(true);
-      backgroundAtRef.current = null;
-    } else {
-      backgroundAtRef.current = Date.now();
-    }
-  }, [settings.hasPin, settings.autoLockSeconds]);
-
-  const handleForegroundTransition = useCallback(() => {
-    if (suppressedHideRef.current) {
-      suppressedHideRef.current = false;
-      if (activeExternalActions === 0) {
-        autoLockSuppressedUntilMs = Math.min(
-          autoLockSuppressedUntilMs,
-          Date.now() + 1_200
-        );
-      }
-      backgroundAtRef.current = null;
-      return;
-    }
-    if (!settings.hasPin || settings.autoLockSeconds === 0) return;
-    if (backgroundAtRef.current === null) return;
-
-    const elapsedSeconds = (Date.now() - backgroundAtRef.current) / 1000;
-    backgroundAtRef.current = null;
-    if (elapsedSeconds >= settings.autoLockSeconds) {
-      setIsLocked(true);
-    }
-  }, [settings.hasPin, settings.autoLockSeconds]);
-
-  useEffect(() => {
-    function onVisibilityChange() {
-      if (document.visibilityState === 'hidden') {
-        handleBackgroundTransition();
-      } else if (document.visibilityState === 'visible') {
-        handleForegroundTransition();
-      }
-    }
-
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [handleBackgroundTransition, handleForegroundTransition]);
+  // Bloqueio inteligente: alternar entre aplicativos (background/foreground/visibilitychange)
+  // NÃO rebloqueia uma sessão já autenticada enquanto o processo permanecer vivo.
+  // A autenticação volta a ser solicitada ao encerrar e reabrir o app, no bloqueio manual
+  // (lockNow) ou em invalidação explícita da sessão (ex.: troca/restauração de PIN).
 
   const lockNow = useCallback(() => {
     if (settings.hasPin) {

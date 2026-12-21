@@ -67,7 +67,6 @@ export function SettingsPage() {
     configurePin,
     disablePin,
     toggleBiometric,
-    updateAutoLockSeconds,
     lockNow,
     refreshSecuritySettings,
   } = useAppLock();
@@ -711,26 +710,16 @@ export function SettingsPage() {
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-3">
-              <label
-                htmlFor="settings-autolock"
-                className="text-xs font-semibold text-on-surface"
-              >
-                Bloquear ao voltar do segundo plano:
-              </label>
-              <select
-                id="settings-autolock"
-                value={lockSettings.autoLockSeconds}
-                onChange={(e) =>
-                  void updateAutoLockSeconds(Number(e.target.value))
-                }
-                className="min-h-[44px] rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 py-1.5 text-xs font-semibold text-on-surface"
-              >
-                <option value={0}>Imediatamente</option>
-                <option value={30}>Após 30 segundos</option>
-                <option value={60}>Após 1 minuto</option>
-                <option value={300}>Após 5 minutos</option>
-              </select>
+            <div className="rounded-lg bg-surface-container px-3.5 py-2.5 text-xs text-on-surface-variant">
+              <p className="font-semibold text-on-surface">
+                Bloqueio inteligente por sessão ativo
+              </p>
+              <p className="mt-0.5 leading-relaxed">
+                O aplicativo permanece desbloqueado ao alternar entre outros
+                apps enquanto a sessão estiver aberta. O PIN ou a biometria são
+                solicitados ao encerrar e reabrir o aplicativo ou ao tocar em
+                Bloquear.
+              </p>
             </div>
           </div>
         )}

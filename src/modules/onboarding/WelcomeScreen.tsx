@@ -73,7 +73,7 @@ export function WelcomeScreen({
   );
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background px-5 pt-[calc(2rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] text-on-background">
+    <div className="ms-app-canvas flex min-h-screen flex-col items-center justify-center px-5 pt-[calc(2rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] text-on-background">
       <div className="w-full max-w-md space-y-6">
         {/* Identidade visual Soft Wellness */}
         <header className="space-y-3 text-center">
