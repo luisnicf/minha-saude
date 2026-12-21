@@ -167,6 +167,28 @@ export function isValidSixDigitPin(pin: string): boolean {
   return /^\d{6}$/.test(pin);
 }
 
+/**
+ * Gera os registros de app_settings para um novo PIN (hash PBKDF2-SHA256 + salt)
+ * sem gravar no banco — usado exclusivamente na substituição atômica de recuperação
+ * por backup verificado (nunca sobre dados bloqueados preservados).
+ */
+export async function createRecoveryPinSettingsRows(
+  newPin: string,
+  timestampIso: string
+): Promise<{ key: string; value: string; updated_at: string }[]> {
+  if (!isValidSixDigitPin(newPin)) {
+    throw new Error('O novo PIN deve conter exatamente 6 dígitos numéricos.');
+  }
+  const salt = generateSalt();
+  const digest = await derivePbkdf2Hash(newPin, salt);
+  return [
+    { key: PIN_SALT_KEY, value: salt, updated_at: timestampIso },
+    { key: PIN_HASH_KEY, value: digest, updated_at: timestampIso },
+    { key: BIOMETRIC_ENABLED_KEY, value: '0', updated_at: timestampIso },
+    { key: AUTO_LOCK_SECONDS_KEY, value: '0', updated_at: timestampIso },
+  ];
+}
+
 function mapAvailabilityError(errorCode?: BiometricAuthError): string {
   switch (errorCode) {
     case BiometricAuthError.BIOMETRICS_NOT_ENROLLED:

@@ -21,6 +21,7 @@ import {
 import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
 import { useProfile } from '../profile/ProfileProvider';
 import { PROFILE_ACCENT_STYLES } from '../profile/types';
+import { onboardingService } from '../onboarding/onboardingService';
 import { appointmentsRepository } from '../appointments/repository';
 import type { AppointmentWithDetails } from '../appointments/types';
 import { moodRepository } from '../mood/repository';
@@ -33,7 +34,8 @@ import { journalRepository } from '../journal/repository';
 import type { JournalEntry } from '../journal/types';
 
 export function DashboardPage() {
-  const { activeProfile, activeProfileId } = useProfile();
+  const { activeProfile, activeProfileId, refreshProfiles } = useProfile();
+  const [dismissingPartial, setDismissingPartial] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [nextAppointment, setNextAppointment] =
@@ -110,6 +112,53 @@ export function DashboardPage() {
           Tudo em ordem por aqui. Acompanhe seus registros no seu ritmo.
         </p>
       </header>
+
+      {activeProfile?.onboarding_status === 'partial' && (
+        <section
+          aria-label="Completar cadastro do prontuário"
+          className="rounded-2xl bg-tint-sage/70 p-4 shadow-soft"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-xs font-semibold text-primary">
+                Cadastro do prontuário salvo parcialmente
+              </p>
+              <p className="text-xs text-on-surface-variant">
+                Você pode completar alergias, diagnósticos, cirurgias e contato
+                de emergência de <strong>{activeProfile.name}</strong> na Ficha
+                Clínica quando quiser.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                to="/ficha-clinica"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
+              >
+                <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Completar</span>
+              </Link>
+              <button
+                type="button"
+                disabled={dismissingPartial}
+                onClick={async () => {
+                  setDismissingPartial(true);
+                  try {
+                    await onboardingService.markProfileCompleted(
+                      activeProfile.id
+                    );
+                    await refreshProfiles();
+                  } finally {
+                    setDismissingPartial(false);
+                  }
+                }}
+                className="min-h-[38px] rounded-full bg-background/80 px-3 py-1.5 text-xs font-medium text-on-surface-variant hover:bg-background disabled:opacity-50"
+              >
+                Concluir
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       <section
         aria-label="Atalhos de registro"

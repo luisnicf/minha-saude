@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
 import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
+import { Modal } from '../../shared/components/Modal';
 import { useProfile } from '../profile/ProfileProvider';
 import { medicationsRepository } from './repository';
 import {
@@ -613,16 +614,17 @@ export function MedicationsPage() {
       )}
 
       {/* Modal de dose avulsa SOS */}
-      {sosTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="sos-dose-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
+      <Modal
+        open={Boolean(sosTarget)}
+        onClose={() => setSosTarget(null)}
+        preventClose={savingSos}
+        panelClassName="max-w-sm"
+        ariaLabelledBy="sos-dose-title"
+      >
+        {sosTarget && (
           <form
             onSubmit={(e) => void handleSubmitSosDose(e)}
-            className="w-full max-w-sm space-y-4 rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated"
+            className="space-y-4"
           >
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
@@ -700,17 +702,18 @@ export function MedicationsPage() {
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </Modal>
 
-      {deleteTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-med-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+      <Modal
+        open={Boolean(deleteTarget) && !sosTarget}
+        onClose={() => setDeleteTarget(null)}
+        preventClose={deleting}
+        panelClassName="max-w-sm"
+        ariaLabelledBy="delete-med-title"
+      >
+        {deleteTarget && (
+          <div>
             <h2
               id="delete-med-title"
               className="font-display text-lg text-on-surface"
@@ -740,8 +743,8 @@ export function MedicationsPage() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

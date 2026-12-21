@@ -28,6 +28,7 @@ import {
 } from '../../core/security/appLockProvider';
 import { isValidSixDigitPin } from '../../core/security/appLockService';
 import { nativeFileService } from '../../core/storage/nativeFileService';
+import { Modal } from '../../shared/components/Modal';
 import { useTheme } from '../../shared/theme/ThemeProvider';
 import { nowIso } from '../../shared/utils/id';
 import { useProfile } from '../profile/ProfileProvider';
@@ -678,6 +679,12 @@ export function SettingsPage() {
               </button>
             )}
           </div>
+          <p className="text-[11px] text-on-surface-variant">
+            O PIN de 6 dígitos é obrigatório para acessar o prontuário. Se
+            desativá-lo, o aplicativo solicitará a criação de um novo PIN. Em
+            caso de esquecimento, utilize a opção &ldquo;Esqueci meu PIN&rdquo;
+            na tela de bloqueio (recuperação por backup ou redefinição total).
+          </p>
         </form>
 
         {lockSettings.hasPin && (
@@ -977,16 +984,17 @@ export function SettingsPage() {
       </section>
 
       {/* Modal de senha para backup criptografado */}
-      {encryptedPrompt && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="decrypt-backup-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
+      <Modal
+        open={Boolean(encryptedPrompt)}
+        onClose={() => setEncryptedPrompt(null)}
+        preventClose={decrypting}
+        panelClassName="max-w-sm"
+        ariaLabelledBy="decrypt-backup-title"
+      >
+        {encryptedPrompt && (
           <form
             onSubmit={(e) => void handleUnlockEncryptedBackup(e)}
-            className="w-full max-w-sm space-y-4 rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated"
+            className="space-y-4"
           >
             <div>
               <h2
@@ -1048,18 +1056,19 @@ export function SettingsPage() {
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </Modal>
 
       {/* Modal de confirmação de restauração de backup */}
-      {pendingImport && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="restore-backup-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
-          <div className="w-full max-w-md space-y-4 rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+      <Modal
+        open={Boolean(pendingImport) && !encryptedPrompt}
+        onClose={() => setPendingImport(null)}
+        preventClose={importing}
+        panelClassName="max-w-md"
+        ariaLabelledBy="restore-backup-title"
+      >
+        {pendingImport && (
+          <div className="space-y-4">
             <div>
               <h2
                 id="restore-backup-title"
@@ -1158,49 +1167,48 @@ export function SettingsPage() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
       {/* Modal de confirmação de limpeza total */}
-      {resetConfirmOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="reset-data-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
-            <h2
-              id="reset-data-title"
-              className="font-display text-lg text-on-surface"
+      <Modal
+        open={resetConfirmOpen && !encryptedPrompt && !pendingImport}
+        onClose={() => setResetConfirmOpen(false)}
+        preventClose={resetting}
+        panelClassName="max-w-sm"
+        ariaLabelledBy="reset-data-title"
+      >
+        <div>
+          <h2
+            id="reset-data-title"
+            className="font-display text-lg text-on-surface"
+          >
+            Limpar todos os dados?
+          </h2>
+          <p className="mt-1.5 text-sm text-on-surface-variant">
+            Essa ação apaga consultas, medicamentos, exames, anexos, humor,
+            sono, diário, medidas físicas, PIN e cancela lembretes locais.
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={() => setResetConfirmOpen(false)}
+              className="min-h-[44px] rounded-full bg-surface-container px-4 py-2 text-sm font-semibold text-on-surface"
             >
-              Limpar todos os dados?
-            </h2>
-            <p className="mt-1.5 text-sm text-on-surface-variant">
-              Essa ação apaga consultas, medicamentos, exames, anexos, humor,
-              sono, diário, medidas físicas, PIN e cancela lembretes locais.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={resetting}
-                onClick={() => setResetConfirmOpen(false)}
-                className="min-h-[44px] rounded-full bg-surface-container px-4 py-2 text-sm font-semibold text-on-surface"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={resetting}
-                onClick={() => void handleConfirmResetAll()}
-                className="min-h-[44px] rounded-full bg-coral px-4 py-2 text-sm font-semibold text-coral-foreground disabled:opacity-60"
-              >
-                {resetting ? 'Limpando...' : 'Confirmar limpeza'}
-              </button>
-            </div>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={() => void handleConfirmResetAll()}
+              className="min-h-[44px] rounded-full bg-coral px-4 py-2 text-sm font-semibold text-coral-foreground disabled:opacity-60"
+            >
+              {resetting ? 'Limpando...' : 'Confirmar limpeza'}
+            </button>
           </div>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

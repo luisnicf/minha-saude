@@ -20,6 +20,7 @@ import {
 } from '../../core/storage/attachmentStorage';
 import { nativeFileService } from '../../core/storage/nativeFileService';
 import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { Modal } from '../../shared/components/Modal';
 import { useProfile } from '../profile/ProfileProvider';
 import { examsRepository } from './repository';
 import {
@@ -363,14 +364,14 @@ export function ExamsPage() {
       )}
 
       {/* Modal de visualização de anexo */}
-      {previewAttachment && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={previewAttachment.file_name}
-          className="fixed inset-0 z-50 flex flex-col bg-on-surface/70 p-4"
-        >
-          <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col overflow-hidden rounded-xl bg-surface-container-lowest shadow-soft-elevated">
+      <Modal
+        open={Boolean(previewAttachment)}
+        onClose={handleClosePreview}
+        variant="fullscreen"
+        ariaLabel={previewAttachment?.file_name ?? 'Visualização de anexo'}
+      >
+        {previewAttachment && (
+          <div className="flex h-full flex-1 flex-col overflow-hidden">
             <div className="flex items-center justify-between gap-2 border-b border-outline-variant/40 px-4 py-3">
               <p className="truncate text-sm font-semibold text-on-surface">
                 {previewAttachment.file_name}
@@ -492,17 +493,18 @@ export function ExamsPage() {
               )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
 
-      {deleteTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-exam-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+      <Modal
+        open={Boolean(deleteTarget) && !previewAttachment}
+        onClose={() => setDeleteTarget(null)}
+        preventClose={deleting}
+        panelClassName="max-w-sm"
+        ariaLabelledBy="delete-exam-title"
+      >
+        {deleteTarget && (
+          <div>
             <h2
               id="delete-exam-title"
               className="font-display text-lg text-on-surface"
@@ -532,8 +534,8 @@ export function ExamsPage() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

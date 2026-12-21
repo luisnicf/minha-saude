@@ -102,7 +102,7 @@ export function AppShell() {
   return (
     <div className="min-h-screen bg-background text-on-background">
       <div className="mx-auto flex min-h-screen max-w-2xl flex-col">
-        <div className="flex items-center justify-between border-b border-outline-variant/40 bg-surface-container-low/80 px-5 py-2 backdrop-blur-sm print:hidden">
+        <div className="sticky top-0 z-topbar flex items-center justify-between border-b border-outline-variant/40 bg-surface-container-low/90 px-5 pt-[calc(0.5rem+env(safe-area-inset-top))] pb-2 backdrop-blur-md print:hidden">
           <div className="flex items-center gap-2 text-xs font-semibold text-on-surface-variant">
             <Compass className="h-4 w-4 text-primary" aria-hidden="true" />
             <span>Minha Saúde</span>
@@ -159,7 +159,7 @@ export function AppShell() {
 
         <nav
           aria-label="Navegação principal"
-          className="fixed inset-x-0 bottom-0 z-30 border-t border-outline-variant/50 bg-surface-container-lowest/95 px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] backdrop-blur-md print:hidden"
+          className="fixed inset-x-0 bottom-0 z-bottom-nav border-t border-outline-variant/50 bg-surface-container-lowest/95 px-2 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] backdrop-blur-md print:hidden"
         >
           <div className="mx-auto flex max-w-2xl items-center justify-between gap-1">
             {LEFT_DESTINATIONS.map(renderNavButton)}

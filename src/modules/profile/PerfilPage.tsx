@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useAppLock } from '../../core/security/appLockProvider';
+import { Modal } from '../../shared/components/Modal';
 import { useTheme } from '../../shared/theme/ThemeProvider';
 import { useProfile } from './ProfileProvider';
 import {
@@ -717,14 +718,15 @@ export function PerfilPage() {
         </p>
       </section>
 
-      {deleteTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-profile-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        preventClose={deleting}
+        panelClassName="max-w-sm"
+        ariaLabelledBy="delete-profile-title"
+      >
+        {deleteTarget && (
+          <div>
             <h2
               id="delete-profile-title"
               className="font-display text-lg text-on-surface"
@@ -754,8 +756,8 @@ export function PerfilPage() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

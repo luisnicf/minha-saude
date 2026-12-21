@@ -437,4 +437,81 @@ export const MIGRATIONS: Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_clinical_notes_recorded_at ON clinical_notes(recorded_at);`,
     ],
   },
+  {
+    version: 4,
+    name: '004_patient_onboarding_state',
+    statements: [
+      `ALTER TABLE profiles ADD COLUMN onboarding_status TEXT NOT NULL DEFAULT 'pending';`,
+      `ALTER TABLE profiles ADD COLUMN onboarding_step TEXT;`,
+      `ALTER TABLE profiles ADD COLUMN onboarding_completed_at TEXT;`,
+
+      `UPDATE profiles
+       SET
+         onboarding_status = 'completed',
+         onboarding_step = NULL,
+         onboarding_completed_at = COALESCE(updated_at, created_at)
+       WHERE deleted_at IS NULL
+         AND EXISTS (
+           SELECT 1 FROM clinical_profiles cp
+           WHERE cp.profile_id = profiles.id
+             AND (
+               COALESCE(TRIM(cp.full_name), '') <> ''
+               OR COALESCE(TRIM(cp.social_name), '') <> ''
+               OR COALESCE(TRIM(cp.birth_date), '') <> ''
+             )
+         );`,
+
+      `UPDATE profiles
+       SET
+         onboarding_status = 'partial',
+         onboarding_step = 'identificacao'
+       WHERE deleted_at IS NULL
+         AND is_primary = 0
+         AND onboarding_status = 'pending';`,
+
+      `INSERT OR REPLACE INTO app_settings (key, value, updated_at)
+       SELECT
+         'device_onboarding_completed',
+         '1',
+         (SELECT COALESCE(MAX(updated_at), '2026-01-01T00:00:00.000Z') FROM profiles WHERE deleted_at IS NULL)
+       WHERE EXISTS (
+         SELECT 1 FROM profiles
+         WHERE deleted_at IS NULL AND onboarding_status = 'completed'
+       );`,
+
+      `INSERT OR REPLACE INTO app_settings (key, value, updated_at)
+       SELECT 'legacy_data_detected', '1', '2026-01-01T00:00:00.000Z'
+       WHERE NOT EXISTS (
+         SELECT 1 FROM app_settings
+         WHERE key = 'device_onboarding_completed' AND value = '1'
+       )
+       AND (
+         EXISTS (
+           SELECT 1 FROM profiles
+           WHERE deleted_at IS NULL
+             AND (id <> '${DEFAULT_PROFILE_ID}' OR TRIM(name) <> 'Meu perfil')
+         )
+         OR EXISTS (SELECT 1 FROM medications WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM appointments WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM exams WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM mood_entries WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM sleep_entries WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM journal_entries WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM weight_entries WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM blood_pressure_entries WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM heart_rate_entries WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM doctors WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM locations WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM clinical_conditions WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM clinical_allergies WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM medical_history_events WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM family_history_entries WHERE deleted_at IS NULL)
+         OR EXISTS (SELECT 1 FROM clinical_notes WHERE deleted_at IS NULL)
+         OR EXISTS (
+           SELECT 1 FROM app_settings
+           WHERE key = 'security_pin_hash' AND COALESCE(TRIM(value), '') <> ''
+         )
+       );`,
+    ],
+  },
 ];

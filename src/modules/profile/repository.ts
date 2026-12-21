@@ -3,6 +3,8 @@ import { DEFAULT_PROFILE_ID } from '../../core/database/migrations';
 import { rescheduleAllNotifications } from '../../core/notifications/notificationSync';
 import { generateId, nowIso } from '../../shared/utils/id';
 import type {
+  OnboardingStatus,
+  OnboardingStep,
   Profile,
   ProfileAvatarAccent,
   ProfileModulePreference,
@@ -14,6 +16,9 @@ interface RawProfileRow {
   relationship_label?: string | null;
   avatar_accent?: string | null;
   is_primary: number;
+  onboarding_status?: string | null;
+  onboarding_step?: string | null;
+  onboarding_completed_at?: string | null;
   created_at: string;
   updated_at: string;
   deleted_at?: string | null;
@@ -41,6 +46,20 @@ function normalizeAccent(raw?: string | null): ProfileAvatarAccent {
   return 'sage';
 }
 
+function normalizeOnboardingStatus(raw?: string | null): OnboardingStatus {
+  if (raw === 'completed' || raw === 'partial' || raw === 'pending') {
+    return raw;
+  }
+  return 'pending';
+}
+
+function normalizeOnboardingStep(raw?: string | null): OnboardingStep | null {
+  if (raw === 'identificacao' || raw === 'clinica' || raw === 'seguranca') {
+    return raw;
+  }
+  return null;
+}
+
 function mapProfile(row: RawProfileRow): Profile {
   return {
     id: row.id,
@@ -48,6 +67,9 @@ function mapProfile(row: RawProfileRow): Profile {
     relationship_label: row.relationship_label ?? null,
     avatar_accent: normalizeAccent(row.avatar_accent),
     is_primary: Number(row.is_primary) === 1,
+    onboarding_status: normalizeOnboardingStatus(row.onboarding_status),
+    onboarding_step: normalizeOnboardingStep(row.onboarding_step),
+    onboarding_completed_at: row.onboarding_completed_at ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
     deleted_at: row.deleted_at ?? null,
@@ -73,8 +95,10 @@ export const profilesRepository = {
       const now = nowIso();
       await db.run(
         `INSERT OR IGNORE INTO profiles (
-          id, name, relationship_label, avatar_accent, is_primary, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, 1, ?, ?, NULL);`,
+          id, name, relationship_label, avatar_accent, is_primary,
+          onboarding_status, onboarding_step, onboarding_completed_at,
+          created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, 1, 'pending', NULL, NULL, ?, ?, NULL);`,
         [DEFAULT_PROFILE_ID, 'Meu perfil', 'Titular', 'sage', now, now]
       );
       const retry = await db.query<RawProfileRow>(
@@ -123,6 +147,9 @@ export const profilesRepository = {
       relationship_label: data.relationship_label?.trim() || null,
       avatar_accent: data.avatar_accent ?? 'lavender',
       is_primary: false,
+      onboarding_status: 'partial',
+      onboarding_step: 'identificacao',
+      onboarding_completed_at: null,
       created_at: now,
       updated_at: now,
       deleted_at: null,
@@ -130,13 +157,17 @@ export const profilesRepository = {
 
     await db.run(
       `INSERT INTO profiles (
-        id, name, relationship_label, avatar_accent, is_primary, created_at, updated_at, deleted_at
-      ) VALUES (?, ?, ?, ?, 0, ?, ?, NULL);`,
+        id, name, relationship_label, avatar_accent, is_primary,
+        onboarding_status, onboarding_step, onboarding_completed_at,
+        created_at, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, 0, ?, ?, NULL, ?, ?, NULL);`,
       [
         profile.id,
         profile.name,
         profile.relationship_label,
         profile.avatar_accent,
+        profile.onboarding_status,
+        profile.onboarding_step,
         profile.created_at,
         profile.updated_at,
       ]
@@ -163,6 +194,29 @@ export const profilesRepository = {
         data.avatar_accent ?? 'sage',
         nowIso(),
         id,
+      ]
+    );
+  },
+
+  async updateOnboardingState(
+    profileId: string,
+    state: {
+      status: OnboardingStatus;
+      step: OnboardingStep | null;
+      completedAt?: string | null;
+    }
+  ): Promise<void> {
+    const now = nowIso();
+    await db.run(
+      `UPDATE profiles
+       SET onboarding_status = ?, onboarding_step = ?, onboarding_completed_at = ?, updated_at = ?
+       WHERE id = ? AND deleted_at IS NULL;`,
+      [
+        state.status,
+        state.step,
+        state.status === 'completed' ? (state.completedAt ?? now) : null,
+        now,
+        profileId,
       ]
     );
   },

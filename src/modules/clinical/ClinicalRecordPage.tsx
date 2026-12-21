@@ -74,7 +74,12 @@ function computeLastUpdatedAt(bundle: ClinicalRecordBundle): string | null {
 type FetchStatus = 'loading' | 'ready' | 'error';
 
 export function ClinicalRecordPage() {
-  const { activeProfile, activeProfileId, loading: profileLoading } = useProfile();
+  const {
+    activeProfile,
+    activeProfileId,
+    loading: profileLoading,
+    refreshProfiles,
+  } = useProfile();
   const { nowMs } = useCurrentTimestamp();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -134,7 +139,8 @@ export function ClinicalRecordPage() {
       };
       return { ...next, lastUpdatedAt: computeLastUpdatedAt(next) };
     });
-  }, [activeProfileId]);
+    await refreshProfiles();
+  }, [activeProfileId, refreshProfiles]);
 
   const reloadConditions = useCallback(async () => {
     const seqAtStart = requestSeqRef.current;

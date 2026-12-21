@@ -8,6 +8,7 @@ import { nativeFileService } from './core/storage/nativeFileService';
 import { AppShell } from './shared/components/AppShell';
 import { AppLockOverlay } from './shared/components/AppLockOverlay';
 import { ThemeProvider } from './shared/theme/ThemeProvider';
+import { OnboardingGate } from './modules/onboarding/OnboardingGate';
 import { ProfileProvider } from './modules/profile/ProfileProvider';
 
 const DashboardPage = lazy(() =>
@@ -153,8 +154,9 @@ function AppLockGate({ routerBase }: { routerBase: string | undefined }) {
 
   return (
     <ProfileProvider>
-      <BrowserRouter basename={routerBase}>
-        <Suspense fallback={<RouteLoadingFallback />}>
+      <OnboardingGate>
+        <BrowserRouter basename={routerBase}>
+          <Suspense fallback={<RouteLoadingFallback />}>
           <Routes>
             <Route path="/" element={<AppShell />}>
               <Route index element={<DashboardPage />} />
@@ -228,8 +230,9 @@ function AppLockGate({ routerBase }: { routerBase: string | undefined }) {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
-        </Suspense>
-      </BrowserRouter>
+          </Suspense>
+        </BrowserRouter>
+      </OnboardingGate>
     </ProfileProvider>
   );
 }

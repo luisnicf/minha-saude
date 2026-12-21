@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { Modal } from '../../shared/components/Modal';
 import { useProfile } from '../profile/ProfileProvider';
 import { physicalRepository } from './repository';
 import {
@@ -503,14 +504,15 @@ export function PhysicalPage() {
         você levar à sua equipe de saúde, sem substituir avaliação profissional.
       </p>
 
-      {deleteTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-physical-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        preventClose={deleting}
+        panelClassName="max-w-sm"
+        ariaLabelledBy="delete-physical-title"
+      >
+        {deleteTarget && (
+          <div>
             <h2
               id="delete-physical-title"
               className="font-display text-lg text-on-surface"
@@ -540,8 +542,8 @@ export function PhysicalPage() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

@@ -1,7 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Delete, Fingerprint, Lock } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Delete, Fingerprint, KeyRound, Lock } from 'lucide-react';
 import { useAppLock } from '../../core/security/appLockProvider';
 import { appLockService } from '../../core/security/appLockService';
+import { useBodyScrollLock } from './Modal';
+
+const AccessRecoveryModal = lazy(() =>
+  import('../../modules/onboarding/AccessRecoveryModal').then((m) => ({
+    default: m.AccessRecoveryModal,
+  }))
+);
 
 const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] as const;
 
@@ -18,12 +26,20 @@ export function AppLockOverlay() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const autoBiometricTriggeredRef = useRef(false);
 
   const canUseBiometric = settings.biometricEnabled && biometricAvailable;
+  const overlayVisible = isLocked && settings.hasPin;
+
+  useBodyScrollLock(overlayVisible);
 
   // Verifica bloqueio progressivo persistido ao exibir overlay
   useEffect(() => {
-    if (!isLocked || !settings.hasPin) return;
+    if (!isLocked || !settings.hasPin) {
+      autoBiometricTriggeredRef.current = false;
+      return;
+    }
     let active = true;
     void appLockService.getRemainingLockoutSeconds().then((sec) => {
       if (active && sec > 0) {
@@ -102,7 +118,7 @@ export function AppLockOverlay() {
   }, [submitting, lockoutSeconds]);
 
   useEffect(() => {
-    if (!isLocked || !settings.hasPin) return;
+    if (!isLocked || !settings.hasPin || recoveryOpen) return;
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key >= '0' && event.key <= '9') {
@@ -116,11 +132,9 @@ export function AppLockOverlay() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isLocked, settings.hasPin, appendDigit, backspace]);
+  }, [isLocked, settings.hasPin, recoveryOpen, appendDigit, backspace]);
 
-  if (!isLocked || !settings.hasPin) return null;
-
-  async function handleBiometric() {
+  const handleBiometric = useCallback(async () => {
     setErrorMsg(null);
     setSubmitting(true);
     try {
@@ -137,16 +151,44 @@ export function AppLockOverlay() {
     } finally {
       setSubmitting(false);
     }
-  }
+  }, [unlockWithBiometric]);
+
+  // Aciona biometria automaticamente na abertura quando habilitada e disponível (uma única vez por bloqueio)
+  useEffect(() => {
+    if (
+      !isLocked ||
+      !settings.hasPin ||
+      !canUseBiometric ||
+      recoveryOpen ||
+      lockoutSeconds > 0 ||
+      autoBiometricTriggeredRef.current
+    ) {
+      return;
+    }
+    autoBiometricTriggeredRef.current = true;
+    const timer = window.setTimeout(() => {
+      void handleBiometric();
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [
+    isLocked,
+    settings.hasPin,
+    canUseBiometric,
+    recoveryOpen,
+    lockoutSeconds,
+    handleBiometric,
+  ]);
+
+  if (!overlayVisible || typeof document === 'undefined') return null;
 
   const keypadDisabled = submitting || lockoutSeconds > 0;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Aplicativo bloqueado"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-background px-6 py-8 text-on-background"
+      className="fixed inset-0 z-lock-overlay flex flex-col items-center justify-center overflow-y-auto overscroll-contain bg-background px-6 pt-[calc(2rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] text-on-background"
     >
       <div className="w-full max-w-xs space-y-6 text-center">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-tint-sage text-primary shadow-soft">
@@ -155,12 +197,14 @@ export function AppLockOverlay() {
 
         <div>
           <h1 className="font-display text-2xl text-on-surface">
-            Minha Saúde bloqueado
+            Prontuário protegido
           </h1>
           <p className="mt-1 text-xs text-on-surface-variant">
             {lockoutSeconds > 0
               ? `Aguarde ${lockoutSeconds}s para tentar novamente.`
-              : 'Digite seu PIN de 6 dígitos para continuar.'}
+              : canUseBiometric
+                ? 'Use sua biometria ou digite seu PIN de 6 dígitos para acessar.'
+                : 'Digite seu PIN de 6 dígitos para acessar seu prontuário.'}
           </p>
         </div>
 
@@ -233,7 +277,29 @@ export function AppLockOverlay() {
             <Delete className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
+
+        <div className="pt-2">
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => setRecoveryOpen(true)}
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+          >
+            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Esqueci meu PIN / Recuperar acesso</span>
+          </button>
+        </div>
       </div>
-    </div>
+
+      {recoveryOpen && (
+        <Suspense fallback={null}>
+          <AccessRecoveryModal
+            open={recoveryOpen}
+            onClose={() => setRecoveryOpen(false)}
+          />
+        </Suspense>
+      )}
+    </div>,
+    document.body
   );
 }

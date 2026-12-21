@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { Modal } from '../../shared/components/Modal';
 import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
 import { useProfile } from '../profile/ProfileProvider';
 import { appointmentsRepository } from './repository';
@@ -329,14 +330,15 @@ export function AppointmentsPage() {
         </ul>
       )}
 
-      {deleteTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-appointment-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        preventClose={deleting}
+        panelClassName="max-w-sm"
+        ariaLabelledBy="delete-appointment-title"
+      >
+        {deleteTarget && (
+          <div>
             <h2
               id="delete-appointment-title"
               className="font-display text-lg text-on-surface"
@@ -365,8 +367,8 @@ export function AppointmentsPage() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

@@ -6,132 +6,230 @@
   :root {
     color-scheme: light;
 
-    /* Tints categóricos */
+    /* Camadas centralizadas de empilhamento (z-index) */
+    --ms-z-topbar: 20;
+    --ms-z-bottom-nav: 30;
+    --ms-z-sheet: 40;
+    --ms-z-modal: 55;
+    --ms-z-lock-overlay: 70;
+    --ms-z-lock-modal: 80;
+    --ms-backdrop-bg: rgba(29, 27, 24, 0.52);
+
+    /* Tints categóricos (HEX + canais RGB para suporte a modificadores de opacidade) */
     --ms-sage-tint: #E3F2E6;
+    --ms-sage-tint-rgb: 227 242 230;
     --ms-lavender-tint: #EFEBF8;
+    --ms-lavender-tint-rgb: 239 235 248;
     --ms-slate-tint: #E6EFF5;
+    --ms-slate-tint-rgb: 230 239 245;
     --ms-coral-tint: #FCE8E2;
+    --ms-coral-tint-rgb: 252 232 226;
 
     /* Semântica de marca e categorias (Tema Claro) */
     --ms-primary: #36533C;
+    --ms-primary-rgb: 54 83 60;
     --ms-on-primary: #FFFFFF;
+    --ms-on-primary-rgb: 255 255 255;
     --ms-primary-container: #4D6B53;
+    --ms-primary-container-rgb: 77 107 83;
     --ms-on-primary-container: #C8EACC;
+    --ms-on-primary-container-rgb: 200 234 204;
 
     --ms-secondary: #605888;
+    --ms-secondary-rgb: 96 88 136;
     --ms-on-secondary: #FFFFFF;
+    --ms-on-secondary-rgb: 255 255 255;
     --ms-secondary-container: #D2C8FF;
+    --ms-secondary-container-rgb: 210 200 255;
     --ms-on-secondary-container: #595281;
+    --ms-on-secondary-container-rgb: 89 82 129;
 
     --ms-tertiary: #3A4F5F;
+    --ms-tertiary-rgb: 58 79 95;
     --ms-on-tertiary: #FFFFFF;
+    --ms-on-tertiary-rgb: 255 255 255;
     --ms-tertiary-container: #526778;
+    --ms-tertiary-container-rgb: 82 103 120;
     --ms-on-tertiary-container: #CFE5F9;
+    --ms-on-tertiary-container-rgb: 207 229 249;
 
     --ms-coral: #9B442A;
+    --ms-coral-rgb: 155 68 42;
     --ms-on-coral: #FFFFFF;
+    --ms-on-coral-rgb: 255 255 255;
     --ms-coral-container: #FFDBD1;
+    --ms-coral-container-rgb: 255 219 209;
     --ms-on-coral-container: #3B0900;
+    --ms-on-coral-container-rgb: 59 9 0;
 
     /* Estados */
     --ms-success: #2E6F40;
+    --ms-success-rgb: 46 111 64;
     --ms-warning: #A36200;
+    --ms-warning-rgb: 163 98 0;
     --ms-error: #BA1A1A;
+    --ms-error-rgb: 186 26 26;
     --ms-on-error: #FFFFFF;
+    --ms-on-error-rgb: 255 255 255;
     --ms-error-container: #FFDAD6;
+    --ms-error-container-rgb: 255 218 214;
     --ms-on-error-container: #93000A;
+    --ms-on-error-container-rgb: 147 0 10;
 
     /* Superfícies em camadas (Tema Claro) */
     --ms-background: #FEF9F2;
+    --ms-background-rgb: 254 249 242;
     --ms-on-background: #1D1B18;
+    --ms-on-background-rgb: 29 27 24;
     --ms-surface: #FEF9F2;
+    --ms-surface-rgb: 254 249 242;
     --ms-surface-dim: #DED9D3;
+    --ms-surface-dim-rgb: 222 217 211;
     --ms-surface-bright: #FEF9F2;
+    --ms-surface-bright-rgb: 254 249 242;
     --ms-surface-container-lowest: #FFFFFF;
+    --ms-surface-container-lowest-rgb: 255 255 255;
     --ms-surface-container-low: #F8F3EC;
+    --ms-surface-container-low-rgb: 248 243 236;
     --ms-surface-container: #F2EDE7;
+    --ms-surface-container-rgb: 242 237 231;
     --ms-surface-container-high: #ECE7E1;
+    --ms-surface-container-high-rgb: 236 231 225;
     --ms-surface-container-highest: #E7E2DC;
+    --ms-surface-container-highest-rgb: 231 226 220;
     --ms-on-surface: #1D1B18;
+    --ms-on-surface-rgb: 29 27 24;
     --ms-surface-variant: #DEE4DB;
+    --ms-surface-variant-rgb: 222 228 219;
     --ms-on-surface-variant: #424842;
+    --ms-on-surface-variant-rgb: 66 72 66;
 
     /* Bordas e superfícies inversas */
     --ms-outline: #6F756F;
+    --ms-outline-rgb: 111 117 111;
     --ms-outline-variant: #C2C8C0;
+    --ms-outline-variant-rgb: 194 200 192;
     --ms-inverse-surface: #32302C;
+    --ms-inverse-surface-rgb: 50 48 44;
     --ms-inverse-on-surface: #F5F0EA;
+    --ms-inverse-on-surface-rgb: 245 240 234;
     --ms-inverse-primary: #AECFB2;
+    --ms-inverse-primary-rgb: 174 207 178;
 
     /* Elevação ambiental suave */
     --ms-shadow-soft: 0 4px 20px rgba(29, 27, 24, 0.04);
-    --ms-shadow-elevated: 0 8px 28px rgba(29, 27, 24, 0.07);
+    --ms-shadow-elevated: 0 12px 32px rgba(29, 27, 24, 0.14);
     --ms-focus-ring: #36533C;
   }
 
   .dark {
     color-scheme: dark;
+    --ms-backdrop-bg: rgba(8, 7, 6, 0.72);
 
     /* Tints categóricos adaptados ao escuro */
     --ms-sage-tint: #203224;
+    --ms-sage-tint-rgb: 32 50 36;
     --ms-lavender-tint: #2B2642;
+    --ms-lavender-tint-rgb: 43 38 66;
     --ms-slate-tint: #1E2C36;
+    --ms-slate-tint-rgb: 30 44 54;
     --ms-coral-tint: #3D1F17;
+    --ms-coral-tint-rgb: 61 31 23;
 
     /* Semântica de marca e categorias (Tema Escuro) */
     --ms-primary: #AECFB2;
+    --ms-primary-rgb: 174 207 178;
     --ms-on-primary: #1A3622;
+    --ms-on-primary-rgb: 26 54 34;
     --ms-primary-container: #4D6B53;
+    --ms-primary-container-rgb: 77 107 83;
     --ms-on-primary-container: #C8EACC;
+    --ms-on-primary-container-rgb: 200 234 204;
 
     --ms-secondary: #C9C0F7;
+    --ms-secondary-rgb: 201 192 247;
     --ms-on-secondary: #312A57;
+    --ms-on-secondary-rgb: 49 42 87;
     --ms-secondary-container: #48406F;
+    --ms-secondary-container-rgb: 72 64 111;
     --ms-on-secondary-container: #B8AEE4;
+    --ms-on-secondary-container-rgb: 184 174 228;
 
     --ms-tertiary: #B3C9DC;
+    --ms-tertiary-rgb: 179 201 220;
     --ms-on-tertiary: #1E3342;
+    --ms-on-tertiary-rgb: 30 51 66;
     --ms-tertiary-container: #526778;
+    --ms-tertiary-container-rgb: 82 103 120;
     --ms-on-tertiary-container: #CFE5F9;
+    --ms-on-tertiary-container-rgb: 207 229 249;
 
     --ms-coral: #FFB5A0;
+    --ms-coral-rgb: 255 181 160;
     --ms-on-coral: #5E1702;
+    --ms-on-coral-rgb: 94 23 2;
     --ms-coral-container: #7C2D15;
+    --ms-coral-container-rgb: 124 45 21;
     --ms-on-coral-container: #FFDBD1;
+    --ms-on-coral-container-rgb: 255 219 209;
 
     /* Estados */
     --ms-success: #538962;
+    --ms-success-rgb: 83 137 98;
     --ms-warning: #AB7118;
+    --ms-warning-rgb: 171 113 24;
     --ms-error: #FFB4AB;
+    --ms-error-rgb: 255 180 171;
     --ms-on-error: #690005;
+    --ms-on-error-rgb: 105 0 5;
     --ms-error-container: #93000A;
+    --ms-error-container-rgb: 147 0 10;
     --ms-on-error-container: #FFDAD6;
+    --ms-on-error-container-rgb: 255 218 214;
 
     /* Superfícies em camadas (Tema Escuro) */
     --ms-background: #141310;
+    --ms-background-rgb: 20 19 16;
     --ms-on-background: #E7E2DC;
+    --ms-on-background-rgb: 231 226 220;
     --ms-surface: #141310;
+    --ms-surface-rgb: 20 19 16;
     --ms-surface-dim: #141310;
+    --ms-surface-dim-rgb: 20 19 16;
     --ms-surface-bright: #3B3935;
+    --ms-surface-bright-rgb: 59 57 53;
     --ms-surface-container-lowest: #0F0E0B;
+    --ms-surface-container-lowest-rgb: 15 14 11;
     --ms-surface-container-low: #1D1B18;
+    --ms-surface-container-low-rgb: 29 27 24;
     --ms-surface-container: #211F1C;
+    --ms-surface-container-rgb: 33 31 28;
     --ms-surface-container-high: #2B2A26;
+    --ms-surface-container-high-rgb: 43 42 38;
     --ms-surface-container-highest: #363530;
+    --ms-surface-container-highest-rgb: 54 53 48;
     --ms-on-surface: #E7E2DC;
+    --ms-on-surface-rgb: 231 226 220;
     --ms-surface-variant: #424842;
+    --ms-surface-variant-rgb: 66 72 66;
     --ms-on-surface-variant: #C2C8C0;
+    --ms-on-surface-variant-rgb: 194 200 192;
 
     /* Bordas e superfícies inversas */
     --ms-outline: #8C928B;
+    --ms-outline-rgb: 140 146 139;
     --ms-outline-variant: #424842;
+    --ms-outline-variant-rgb: 66 72 66;
     --ms-inverse-surface: #E7E2DC;
+    --ms-inverse-surface-rgb: 231 226 220;
     --ms-inverse-on-surface: #32302C;
+    --ms-inverse-on-surface-rgb: 50 48 44;
     --ms-inverse-primary: #47654E;
+    --ms-inverse-primary-rgb: 71 101 78;
 
     /* Elevação ambiental suave */
     --ms-shadow-soft: 0 4px 20px rgba(0, 0, 0, 0.28);
-    --ms-shadow-elevated: 0 8px 28px rgba(0, 0, 0, 0.38);
+    --ms-shadow-elevated: 0 12px 36px rgba(0, 0, 0, 0.52);
     --ms-focus-ring: #AECFB2;
   }
 
@@ -172,6 +270,12 @@
 
   .shadow-soft-elevated {
     box-shadow: var(--ms-shadow-elevated);
+  }
+
+  .ms-modal-backdrop {
+    background-color: var(--ms-backdrop-bg);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
   }
 }
 

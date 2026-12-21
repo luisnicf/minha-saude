@@ -2,7 +2,12 @@ import { db } from '../../core/database/connection';
 import { DEFAULT_PROFILE_ID } from '../../core/database/migrations';
 import { notificationService } from '../../core/notifications/notificationService';
 import { rescheduleAllNotifications } from '../../core/notifications/notificationSync';
-import { SECURITY_SETTING_KEYS } from '../../core/security/appLockService';
+import {
+  appLockService,
+  createRecoveryPinSettingsRows,
+  isValidSixDigitPin,
+  SECURITY_SETTING_KEYS,
+} from '../../core/security/appLockService';
 import {
   decryptBackupPayload,
   encryptBackupPayload,
@@ -41,12 +46,16 @@ const CLINICAL_TABLES = [
 
 const SYSTEM_TABLES = ['notification_preferences', 'app_settings'] as const;
 
+const CURRENT_BACKUP_SCHEMA_VERSION = 4;
+
 const BACKUP_TABLES_V3 = [
   ...PROFILE_TABLES,
   ...DOMAIN_TABLES,
   ...CLINICAL_TABLES,
   ...SYSTEM_TABLES,
 ] as const;
+
+const BACKUP_TABLES_V4 = BACKUP_TABLES_V3;
 
 const BACKUP_TABLES_V2 = [
   ...PROFILE_TABLES,
@@ -208,7 +217,7 @@ async function validateAndNormalizeBackup(
   const version = parsed.schemaVersion;
   if (
     parsed.app !== 'Minha Saude' ||
-    (version !== 1 && version !== 2 && version !== 3) ||
+    (version !== 1 && version !== 2 && version !== 3 && version !== 4) ||
     !parsed.tables ||
     typeof parsed.tables !== 'object' ||
     Array.isArray(parsed.tables)
@@ -217,11 +226,13 @@ async function validateAndNormalizeBackup(
   }
 
   const expectedTables =
-    version === 3
-      ? BACKUP_TABLES_V3
-      : version === 2
-        ? BACKUP_TABLES_V2
-        : BACKUP_TABLES_V1;
+    version === 4
+      ? BACKUP_TABLES_V4
+      : version === 3
+        ? BACKUP_TABLES_V3
+        : version === 2
+          ? BACKUP_TABLES_V2
+          : BACKUP_TABLES_V1;
   const normalizedTables = {} as Record<
     TableNameV3,
     Record<string, unknown>[]
@@ -255,6 +266,9 @@ async function validateAndNormalizeBackup(
         relationship_label: 'Titular',
         avatar_accent: 'sage',
         is_primary: 1,
+        onboarding_status: 'pending',
+        onboarding_step: null,
+        onboarding_completed_at: null,
         created_at: now,
         updated_at: now,
         deleted_at: null,
@@ -262,6 +276,100 @@ async function validateAndNormalizeBackup(
     ];
     if (version === 1) {
       normalizedTables.profile_modules = [];
+    }
+  }
+
+  // Normaliza colunas de onboarding em perfis vindos de backups v1/v2/v3
+  const identifiedProfileIds = new Set<string>();
+  for (const cp of normalizedTables.clinical_profiles) {
+    const pid = typeof cp.profile_id === 'string' ? cp.profile_id : '';
+    const hasIdField =
+      (typeof cp.full_name === 'string' && cp.full_name.trim().length > 0) ||
+      (typeof cp.social_name === 'string' && cp.social_name.trim().length > 0) ||
+      (typeof cp.birth_date === 'string' && cp.birth_date.trim().length > 0);
+    if (pid && hasIdField) {
+      identifiedProfileIds.add(pid);
+    }
+  }
+
+  normalizedTables.profiles = normalizedTables.profiles.map((row) => {
+    const pid = String(row.id ?? '');
+    const existingStatus = row.onboarding_status;
+    if (
+      existingStatus === 'pending' ||
+      existingStatus === 'partial' ||
+      existingStatus === 'completed'
+    ) {
+      return {
+        ...row,
+        onboarding_step: row.onboarding_step ?? null,
+        onboarding_completed_at: row.onboarding_completed_at ?? null,
+      };
+    }
+
+    if (identifiedProfileIds.has(pid)) {
+      return {
+        ...row,
+        onboarding_status: 'completed',
+        onboarding_step: null,
+        onboarding_completed_at: row.updated_at ?? row.created_at ?? now,
+      };
+    }
+
+    if (Number(row.is_primary) === 0) {
+      return {
+        ...row,
+        onboarding_status: 'partial',
+        onboarding_step: 'identificacao',
+        onboarding_completed_at: null,
+      };
+    }
+
+    return {
+      ...row,
+      onboarding_status: 'pending',
+      onboarding_step: null,
+      onboarding_completed_at: null,
+    };
+  });
+
+  // Garante metadados de onboarding consistentes em app_settings para backups v1/v2/v3
+  const hasDeviceOnboardingFlag = normalizedTables.app_settings.some(
+    (row) => row.key === 'device_onboarding_completed'
+  );
+  if (!hasDeviceOnboardingFlag) {
+    const hasCompletedProfile = normalizedTables.profiles.some(
+      (p) => !p.deleted_at && p.onboarding_status === 'completed'
+    );
+    if (hasCompletedProfile) {
+      normalizedTables.app_settings.push({
+        key: 'device_onboarding_completed',
+        value: '1',
+        updated_at: now,
+      });
+    } else {
+      const hasAnyDomainData =
+        normalizedTables.profiles.some(
+          (p) =>
+            !p.deleted_at &&
+            (String(p.id) !== DEFAULT_PROFILE_ID ||
+              String(p.name ?? '').trim() !== 'Meu perfil')
+        ) ||
+        [...DOMAIN_TABLES, ...CLINICAL_TABLES].some((t) =>
+          normalizedTables[t].some((r) => !r.deleted_at)
+        );
+      if (
+        hasAnyDomainData &&
+        !normalizedTables.app_settings.some(
+          (row) => row.key === 'legacy_data_detected'
+        )
+      ) {
+        normalizedTables.app_settings.push({
+          key: 'legacy_data_detected',
+          value: '1',
+          updated_at: now,
+        });
+      }
     }
   }
 
@@ -515,7 +623,7 @@ export const backupService = {
 
     const payload: BackupPayload = {
       app: 'Minha Saude',
-      schemaVersion: 3,
+      schemaVersion: CURRENT_BACKUP_SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
       tables,
       attachmentBlobs,
@@ -682,6 +790,146 @@ export const backupService = {
     }
   },
 
+  /**
+   * Procedimento seguro de recuperação de acesso a partir de um backup já validado
+   * (e obrigatoriamente descriptografado com a senha AES-GCM, caso criptografado).
+   * Substitui integralmente todos os dados bloqueados do dispositivo e grava um
+   * novo PIN de 6 dígitos (PBKDF2) de forma atômica, sem nunca expor dados antigos.
+   */
+  async recoverAccessWithBackup(
+    plainBackupJson: string,
+    newPin: string
+  ): Promise<{ recordsCount: number; filesCount: number }> {
+    if (isEncryptedBackupEnvelope(plainBackupJson)) {
+      throw new Error(
+        'Backup criptografado: informe a senha de criptografia antes de recuperar o acesso.'
+      );
+    }
+    if (!isValidSixDigitPin(newPin)) {
+      throw new Error('O novo PIN deve conter exatamente 6 dígitos numéricos.');
+    }
+
+    const validated = await validateAndNormalizeBackup(plainBackupJson);
+    const { normalizedTables, validBlobs, attachmentMeta } = validated;
+    const now = new Date().toISOString();
+
+    const newSecurityRows = await createRecoveryPinSettingsRows(newPin, now);
+    const backupNonSecuritySettings = normalizedTables.app_settings.filter(
+      (row) => !SECURITY_KEY_SET.has(String(row.key ?? ''))
+    );
+
+    const tablesToWrite: Record<TableNameV3, Record<string, unknown>[]> = {
+      ...normalizedTables,
+      app_settings: [...backupNonSecuritySettings, ...newSecurityRows],
+    };
+
+    const validProfileIds = new Set(
+      tablesToWrite.profiles
+        .filter((p) => !p.deleted_at)
+        .map((p) => String(p.id))
+    );
+    const firstValidProfileId =
+      Array.from(validProfileIds)[0] ?? DEFAULT_PROFILE_ID;
+    tablesToWrite.app_settings = tablesToWrite.app_settings.map((row) => {
+      if (
+        row.key === 'active_profile_id' &&
+        !validProfileIds.has(String(row.value ?? ''))
+      ) {
+        return { ...row, value: firstValidProfileId };
+      }
+      return row;
+    });
+
+    const currentAttachments = await db.query<{
+      file_path: string;
+      mime_type?: string;
+    }>('SELECT file_path, mime_type FROM attachments;');
+    const previousFiles = new Map<string, File>();
+    for (const attachment of currentAttachments) {
+      if (!attachment.file_path) continue;
+      const blob = await attachmentStorage.getFileBlob(
+        attachment.file_path,
+        attachment.mime_type ?? 'application/octet-stream'
+      );
+      if (blob) {
+        previousFiles.set(
+          attachment.file_path,
+          new File([blob], 'backup-recovery-safety-copy', { type: blob.type })
+        );
+      }
+    }
+
+    const nextFiles = new Map<string, File>();
+    for (const [storageKey, fileData] of Object.entries(validBlobs)) {
+      nextFiles.set(
+        storageKey,
+        base64ToFile(
+          fileData.base64,
+          attachmentMeta.get(storageKey) ?? 'anexo',
+          fileData.mimeType || 'application/octet-stream'
+        )
+      );
+    }
+
+    const touchedKeys = new Set([
+      ...previousFiles.keys(),
+      ...nextFiles.keys(),
+    ]);
+
+    try {
+      for (const [storageKey, file] of nextFiles) {
+        await attachmentStorage.saveFile(storageKey, file);
+      }
+
+      let recordsCount = 0;
+      await db.transaction(async (tx) => {
+        await tx.exec('PRAGMA defer_foreign_keys = ON;');
+
+        for (const table of [...BACKUP_TABLES_V3].reverse()) {
+          await tx.run(`DELETE FROM ${table};`);
+        }
+
+        for (const table of BACKUP_TABLES_V3) {
+          for (const row of tablesToWrite[table]) {
+            const columns = Object.keys(row);
+            const placeholders = columns.map(() => '?').join(', ');
+            const values = columns.map((column) => row[column]);
+            await tx.run(
+              `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders});`,
+              values
+            );
+            recordsCount += 1;
+          }
+        }
+      });
+
+      for (const attachment of currentAttachments) {
+        if (
+          attachment.file_path &&
+          !attachmentMeta.has(attachment.file_path)
+        ) {
+          await attachmentStorage.deleteFile(attachment.file_path);
+        }
+      }
+
+      await appLockService.resetFailedAttempts();
+      await nativeFileService.cleanupExportCache();
+      await rescheduleAllNotifications();
+
+      return { recordsCount, filesCount: nextFiles.size };
+    } catch (error) {
+      for (const storageKey of touchedKeys) {
+        const previous = previousFiles.get(storageKey);
+        if (previous) {
+          await attachmentStorage.saveFile(storageKey, previous);
+        } else {
+          await attachmentStorage.deleteFile(storageKey);
+        }
+      }
+      throw error;
+    }
+  },
+
   async clearAllData(): Promise<void> {
     const currentAttachments = await db.query<{ file_path: string }>(
       'SELECT file_path FROM attachments;'
@@ -696,8 +944,10 @@ export const backupService = {
       const now = new Date().toISOString();
       await tx.run(
         `INSERT OR IGNORE INTO profiles (
-          id, name, relationship_label, avatar_accent, is_primary, created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, 1, ?, ?, NULL);`,
+          id, name, relationship_label, avatar_accent, is_primary,
+          onboarding_status, onboarding_step, onboarding_completed_at,
+          created_at, updated_at, deleted_at
+        ) VALUES (?, ?, ?, ?, 1, 'pending', NULL, NULL, ?, ?, NULL);`,
         [DEFAULT_PROFILE_ID, 'Meu perfil', 'Titular', 'sage', now, now]
       );
 
@@ -717,6 +967,7 @@ export const backupService = {
       }
     }
 
+    await appLockService.resetFailedAttempts();
     await nativeFileService.cleanupExportCache();
     await notificationService.cancelAllScheduledNotifications();
   },

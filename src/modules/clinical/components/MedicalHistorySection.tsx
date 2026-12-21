@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { Modal } from '../../../shared/components/Modal';
 import type { ExamAttachment } from '../../exams/types';
 import { clinicalRepository } from '../repository';
 import {
@@ -644,20 +645,15 @@ export function MedicalHistorySection({ bundle, onChanged }: Props) {
         </ul>
       )}
 
-      {deleteTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Confirmar exclusão de ocorrência médica"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-          onClick={() => {
-            if (!deleting) setDeleteTarget(null);
-          }}
-        >
-          <div
-            className="w-full max-w-sm space-y-4 rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        preventClose={deleting}
+        panelClassName="max-w-sm"
+        ariaLabel="Confirmar exclusão de ocorrência médica"
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
             <h3 className="font-display text-lg text-on-surface">
               Excluir ocorrência?
             </h3>
@@ -684,8 +680,8 @@ export function MedicalHistorySection({ bundle, onChanged }: Props) {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

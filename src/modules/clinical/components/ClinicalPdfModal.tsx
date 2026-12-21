@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { CheckCircle2, FileDown, Share2, X } from 'lucide-react';
 import { nativeFileService } from '../../../core/storage/nativeFileService';
+import { Modal } from '../../../shared/components/Modal';
 import {
   DEFAULT_CLINICAL_PDF_SECTIONS,
   exportClinicalSummaryPdf,
@@ -72,21 +73,6 @@ export function ClinicalPdfModal({ open, bundle, onClose }: Props) {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !generating) {
-        onClose();
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, generating, onClose]);
-
-  if (!open) return null;
-
   const selectedCount = SECTION_CHECKBOXES.filter(
     (item) => sections[item.key]
   ).length;
@@ -124,20 +110,15 @@ export function ClinicalPdfModal({ open, bundle, onClose }: Props) {
   }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="clinical-pdf-modal-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-on-surface/40 sm:items-center sm:p-5"
-      onClick={() => {
-        if (!generating) onClose();
-      }}
+    <Modal
+      open={open}
+      onClose={onClose}
+      preventClose={generating}
+      layer="modal"
+      variant="sheet"
+      ariaLabelledBy="clinical-pdf-modal-title"
     >
-      <div
-        className="w-full max-w-lg rounded-t-2xl bg-surface-container-lowest p-5 shadow-soft-elevated sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
               Documento clínico em PDF
@@ -263,7 +244,6 @@ export function ClinicalPdfModal({ open, bundle, onClose }: Props) {
             </span>
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

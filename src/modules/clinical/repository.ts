@@ -224,6 +224,7 @@ export const clinicalRepository = {
     emergency_contact_phone?: string | null;
     emergency_contact_relation?: string | null;
     general_notes?: string | null;
+    syncProfileDisplayName?: boolean;
   }): Promise<ClinicalProfile> {
     const activeProfileId = await resolveProfileId(data.profile_id);
     const validatedBirthDate = validateBirthDateInput(data.birth_date);
@@ -310,6 +311,28 @@ export const clinicalRepository = {
         record.updated_at,
       ]
     );
+
+    // Sincroniza nome de exibição do perfil quando solicitado ou quando ainda for o genérico 'Meu perfil'
+    const preferredDisplayName = record.social_name || record.full_name;
+    if (preferredDisplayName) {
+      const profileRows = await db.query<{ name: string }>(
+        'SELECT name FROM profiles WHERE id = ? AND deleted_at IS NULL;',
+        [activeProfileId]
+      );
+      const currentName = profileRows[0]?.name?.trim() ?? '';
+      if (
+        data.syncProfileDisplayName ||
+        !currentName ||
+        currentName === 'Meu perfil'
+      ) {
+        await db.run(
+          `UPDATE profiles
+           SET name = ?, updated_at = ?
+           WHERE id = ? AND deleted_at IS NULL;`,
+          [preferredDisplayName, now, activeProfileId]
+        );
+      }
+    }
 
     // Sincroniza peso atual com Saúde Física sem duplicar tabela de peso
     if (

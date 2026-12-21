@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -11,6 +10,7 @@ import {
   Smile,
   X,
 } from 'lucide-react';
+import { Modal } from './Modal';
 
 interface QuickActionSheetProps {
   open: boolean;
@@ -87,39 +87,20 @@ const QUICK_ACTIONS: QuickActionItem[] = [
 export function QuickActionSheet({ open, onClose }: QuickActionSheetProps) {
   const navigate = useNavigate();
 
-  useEffect(() => {
-    if (!open) return;
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   function handleSelect(to: string) {
     onClose();
     navigate(to);
   }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Ações de registro rápido"
-      className="fixed inset-0 z-40 flex items-end justify-center bg-on-surface/40 sm:items-center sm:p-5"
-      onClick={onClose}
+    <Modal
+      open={open}
+      onClose={onClose}
+      layer="sheet"
+      variant="sheet"
+      ariaLabel="Ações de registro rápido"
     >
-      <div
-        className="w-full max-w-lg rounded-t-2xl bg-surface-container-lowest p-5 shadow-soft-elevated sm:rounded-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-4 flex items-center justify-between gap-2">
+      <div className="mb-4 flex items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-lg text-on-surface">
               Registro rápido
@@ -167,7 +148,6 @@ export function QuickActionSheet({ open, onClose }: QuickActionSheetProps) {
             );
           })}
         </ul>
-      </div>
-    </div>
+    </Modal>
   );
 }

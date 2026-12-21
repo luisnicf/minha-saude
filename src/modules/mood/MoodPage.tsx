@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ActiveProfileBadge } from '../../shared/components/ActiveProfileBadge';
+import { Modal } from '../../shared/components/Modal';
 import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
 import { useProfile } from '../profile/ProfileProvider';
 import { moodRepository } from './repository';
@@ -338,14 +339,15 @@ export function MoodPage() {
         </ul>
       )}
 
-      {deleteTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-mood-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        preventClose={deleting}
+        panelClassName="max-w-sm"
+        ariaLabelledBy="delete-mood-title"
+      >
+        {deleteTarget && (
+          <div>
             <h2 id="delete-mood-title" className="font-display text-lg text-on-surface">
               Remover registro de humor?
             </h2>
@@ -371,8 +373,8 @@ export function MoodPage() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

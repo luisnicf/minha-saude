@@ -10,6 +10,7 @@ import {
   Stethoscope,
   Trash2,
 } from 'lucide-react';
+import { Modal } from '../../shared/components/Modal';
 import { useProfile } from '../profile/ProfileProvider';
 import { appointmentsRepository } from './repository';
 import type { Doctor, Location, LocationType } from './types';
@@ -511,14 +512,15 @@ export function ProvidersLocationsPage() {
         </ul>
       )}
 
-      {deleteTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-aux-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/40 p-5"
-        >
-          <div className="w-full max-w-sm rounded-xl bg-surface-container-lowest p-5 shadow-soft-elevated">
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        preventClose={deleting}
+        panelClassName="max-w-sm"
+        ariaLabelledBy="delete-aux-title"
+      >
+        {deleteTarget && (
+          <div>
             <h2
               id="delete-aux-title"
               className="font-display text-lg text-on-surface"
@@ -548,8 +550,8 @@ export function ProvidersLocationsPage() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

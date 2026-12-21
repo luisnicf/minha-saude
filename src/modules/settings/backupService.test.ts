@@ -30,7 +30,7 @@ describe('backupService helpers & migrations schema', () => {
   });
 
   it('mantém migrações v1, v2 e v3 válidas com perfil padrão, notification_preferences e ficha clínica', () => {
-    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3]);
+    expect(MIGRATIONS.map((m) => m.version)).toEqual([1, 2, 3, 4]);
     const allSql = MIGRATIONS.flatMap((m) => m.statements).join('\n');
     expect(allSql).toContain('CREATE TABLE IF NOT EXISTS notification_preferences');
     expect(allSql).toContain('CREATE TABLE IF NOT EXISTS clinical_profiles');
