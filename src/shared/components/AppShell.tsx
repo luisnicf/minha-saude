@@ -3,6 +3,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ClipboardList,
   Clock,
+  HeartPulse,
   Home,
   LayoutGrid,
   Lock,
@@ -71,8 +72,6 @@ const RIGHT_DESTINATIONS: NavDestination[] = [
   },
 ];
 
-const BRAND_LOGO_URL = `${import.meta.env.BASE_URL}brand-logo.png`;
-
 export function AppShell() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
@@ -119,14 +118,13 @@ export function AppShell() {
             type="button"
             onClick={() => navigate('/')}
             aria-label="Ir para o início do Minha Saúde"
-            className="inline-flex min-h-[40px] items-center rounded-2xl px-1 transition-opacity hover:opacity-90"
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-full px-1.5 text-left transition-opacity hover:opacity-85"
           >
-            <span className="inline-flex items-center rounded-xl transition-colors dark:bg-white/95 dark:px-2.5 dark:py-1">
-              <img
-                src={BRAND_LOGO_URL}
-                alt="Minha Saúde"
-                className="h-8 w-auto object-contain sm:h-9"
-              />
+            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-tint-sage text-primary">
+              <HeartPulse className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span className="font-display text-sm tracking-tight text-on-surface sm:text-base">
+              Minha Saúde
             </span>
           </button>
 

@@ -14,10 +14,22 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Minha Saúde" />
-    <meta name="theme-color" content="#F4F7F4" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#0D1311" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#F4F7F4" />
     <meta name="description" content="Aplicativo pessoal offline-first para organizar consultas, medicamentos, exames, humor, sono, diário e saúde física." />
     <title>Minha Saúde</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('minha_saude_theme');
+          var isDark = saved === 'dark';
+          document.documentElement.classList.toggle('dark', isDark);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', isDark ? '#0D1311' : '#F4F7F4');
+        } catch (e) {
+          document.documentElement.classList.remove('dark');
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -13,6 +13,7 @@ Aplicativo pessoal **offline-first** e **multi-perfil** para organização de ro
 - **Evolução e Linha do Tempo:** gráficos de tendência (Humor, Sono, Peso, Pressão Arterial) e taxa de adesão a medicamentos em 7, 30 ou 90 dias, além de feed cronológico unificado.
 - **Segurança e Privacidade:** armazenamento 100% local (SQLite nativo no Android / `sql.js` + IndexedDB na Web), bloqueio por PIN de 6 dígitos com **PBKDF2-SHA256**, bloqueio progressivo contra tentativas incorretas, biometria nativa Android (`@capgo/capacitor-native-biometric`) e **backup JSON criptografado com senha (AES-GCM 256-bit)**.
 - **Resumo para Consulta em PDF:** geração offline de relatório clínico em PDF por perfil (`jsPDF`), pronto para impressão ou compartilhamento nativo.
+- **Experiência Web/PWA e Tema:** interface responsiva com barra flutuante inferior central (ilha de vidro), cabeçalho minimalista com símbolo `HeartPulse` + **Minha Saúde**, ícones PWA/favicon oficiais, roteamento compatível com GitHub Pages e **tema claro como padrão inicial** (com alternância manual persistente para modo escuro em `localStorage`).
 
 ## Scripts
 
