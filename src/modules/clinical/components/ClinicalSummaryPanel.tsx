@@ -8,7 +8,6 @@ import {
   Calendar,
   ChevronDown,
   ChevronRight,
-  FileDown,
   FileText,
   HeartPulse,
   Phone,
@@ -137,13 +136,12 @@ function ClinicalAccordionCard({
 interface Props {
   bundle: ClinicalRecordBundle;
   onNavigateSection: (section: ClinicalSectionKey) => void;
-  onOpenPdfModal: () => void;
+  onOpenPdfModal?: () => void;
 }
 
 export function ClinicalSummaryPanel({
   bundle,
   onNavigateSection,
-  onOpenPdfModal,
 }: Props) {
   const { nowMs } = useCurrentTimestamp();
   const [openKey, setOpenKey] = useState<AccordionKey | null>(null);
@@ -236,24 +234,14 @@ export function ClinicalSummaryPanel({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onNavigateSection('identificacao')}
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-surface-container px-3 py-1 text-xs font-semibold text-on-surface hover:bg-surface-container-high"
-            >
-              <span>Editar</span>
-              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onOpenPdfModal}
-              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-primary px-3.5 py-1 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
-            >
-              <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>PDF</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateSection('identificacao')}
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-surface-container px-3 py-1 text-xs font-semibold text-on-surface hover:bg-surface-container-high"
+          >
+            <span>Editar</span>
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 font-tabular">

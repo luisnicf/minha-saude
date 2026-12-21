@@ -177,9 +177,6 @@ export function MinhaSaudePage() {
         <h1 className="font-display text-2xl text-on-surface">
           Minha Saúde
         </h1>
-        <p className="text-sm text-on-surface-variant">
-          Sua saúde, suas escolhas. Acesse cada área de acompanhamento no seu ritmo.
-        </p>
       </header>
 
       {activeSpecialized.length > 0 && (
@@ -253,14 +250,9 @@ export function MinhaSaudePage() {
               </div>
 
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base font-semibold text-on-surface">
-                    {mod.title}
-                  </h2>
-                  <span className="shrink-0 rounded-full bg-surface-container px-2.5 py-0.5 text-[11px] font-semibold text-on-surface-variant">
-                    {mod.badgeText}
-                  </span>
-                </div>
+                <h2 className="text-base font-semibold text-on-surface">
+                  {mod.title}
+                </h2>
                 <p className="mt-1 text-xs leading-relaxed text-on-surface-variant">
                   {mod.description}
                 </p>
@@ -270,14 +262,9 @@ export function MinhaSaudePage() {
         })}
       </section>
 
-      <section
-        aria-label="Aviso sobre organização pessoal"
-        className="rounded-xl bg-surface-container-low p-4 shadow-soft"
-      >
-        <p className="text-xs leading-relaxed text-on-surface-variant">
-          Os registros reunidos aqui servem para organização pessoal e apoio às suas conversas com profissionais de saúde. As informações exibidas não constituem diagnóstico ou conduta clínica.
-        </p>
-      </section>
+      <p className="px-1 text-center text-[11px] leading-relaxed text-on-surface-variant">
+        Registros para organização pessoal. Não substituem avaliação profissional.
+      </p>
     </div>
   );
 }

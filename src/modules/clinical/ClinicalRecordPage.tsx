@@ -347,12 +347,6 @@ export function ClinicalRecordPage() {
             </button>
           </div>
         </div>
-
-        <p className="text-xs leading-relaxed text-on-surface-variant">
-          Identificação, tipo sanguíneo, alergias, reações adversas,
-          diagnósticos, cirurgias, internações, histórico familiar, contato de
-          emergência e resumo clínico em PDF.
-        </p>
       </header>
 
       {/* Navegação por seções independentes */}

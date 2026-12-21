@@ -1,18 +1,16 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  Bell,
   Building2,
   Check,
+  ChevronDown,
   ClipboardList,
-  Database,
   Edit3,
   Layers,
   Lock,
   Moon,
   Plus,
   Settings,
-  ShieldCheck,
   Sun,
   Trash2,
   UserCircle2,
@@ -82,6 +80,7 @@ export function PerfilPage() {
   const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [modulesExpanded, setModulesExpanded] = useState(false);
 
   async function handleCreateProfile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -159,6 +158,10 @@ export function PerfilPage() {
     return found ? found.enabled : false;
   }
 
+  const enabledModulesCount = OPTIONAL_MODULES.filter((m) =>
+    isModuleOn(m.key)
+  ).length;
+
   return (
     <div className="space-y-5 px-4 pt-4 pb-8 sm:px-5">
       <header className="space-y-1">
@@ -166,10 +169,6 @@ export function PerfilPage() {
           Identidade, segurança e preferências
         </p>
         <h1 className="font-display text-2xl text-on-surface">Perfil</h1>
-        <p className="text-xs leading-relaxed text-on-surface-variant">
-          Foto e identificação, múltiplos perfis, PIN e biometria, backup
-          criptografado e preferências visuais.
-        </p>
       </header>
 
       {errorMsg && (
@@ -552,58 +551,80 @@ export function PerfilPage() {
         )}
       </section>
 
-      {/* Módulos opcionais (sem apagar histórico ao alternar) */}
+      {/* Módulos opcionais (expansível sob demanda, sem apagar histórico ao alternar) */}
       <section
         aria-label="Módulos opcionais do perfil"
-        className="ms-glass-card space-y-3 rounded-2xl p-4"
+        className="ms-glass-card overflow-hidden rounded-2xl"
       >
-        <div className="flex items-center gap-2">
-          <Layers className="h-4 w-4 text-secondary" aria-hidden="true" />
-          <div>
-            <h2 className="text-sm font-semibold text-on-surface">
-              Módulos opcionais
-            </h2>
-            <p className="text-xs text-on-surface-variant">
-              Ative ou desative quando quiser. Seus registros históricos nunca
-              são apagados ao alternar.
-            </p>
+        <button
+          type="button"
+          onClick={() => setModulesExpanded((prev) => !prev)}
+          aria-expanded={modulesExpanded}
+          className="flex min-h-[60px] w-full items-center justify-between gap-3 p-4 text-left"
+        >
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-tint-lavender text-secondary">
+              <Layers className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-on-surface">
+                Módulos opcionais
+              </h2>
+              <p className="text-xs text-on-surface-variant">
+                {enabledModulesCount === 0
+                  ? 'Nenhum módulo especializado ativo'
+                  : `${enabledModulesCount} de ${OPTIONAL_MODULES.length} ativo(s)`}
+              </p>
+            </div>
           </div>
-        </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-on-surface-variant transition-transform duration-150 ${
+              modulesExpanded ? 'rotate-180' : ''
+            }`}
+            aria-hidden="true"
+          />
+        </button>
 
-        <div className="space-y-2">
-          {OPTIONAL_MODULES.map((mod) => {
-            const enabled = isModuleOn(mod.key);
-            return (
-              <div
-                key={mod.key}
-                className="flex items-center justify-between gap-3 rounded-xl bg-surface-container p-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-on-surface">
-                    {mod.label}
-                  </p>
-                  <p className="text-[11px] text-on-surface-variant">
-                    {mod.description}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={enabled}
-                  onClick={() => void setModuleEnabled(mod.key, !enabled)}
-                  className={`min-h-[44px] shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                    enabled
-                      ? 'bg-primary text-primary-foreground'
-                      : 'bg-surface-container-lowest text-on-surface-variant'
-                  }`}
+        {modulesExpanded && (
+          <div className="space-y-2 border-t border-outline-variant/30 px-4 pt-3 pb-4">
+            <p className="text-[11px] text-on-surface-variant">
+              Ative ou desative quando quiser. Seus registros históricos nunca
+              são apagados.
+            </p>
+            {OPTIONAL_MODULES.map((mod) => {
+              const enabled = isModuleOn(mod.key);
+              return (
+                <div
+                  key={mod.key}
+                  className="flex items-center justify-between gap-3 rounded-xl bg-surface-container p-3"
                 >
-                  {enabled ? 'Ativado' : 'Inativo'}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-on-surface">
+                      {mod.label}
+                    </p>
+                    <p className="text-[11px] text-on-surface-variant">
+                      {mod.description}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={enabled}
+                    onClick={() => void setModuleEnabled(mod.key, !enabled)}
+                    className={`min-h-[44px] shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                      enabled
+                        ? 'bg-primary text-primary-foreground'
+                        : 'bg-surface-container-lowest text-on-surface-variant'
+                    }`}
+                  >
+                    {enabled ? 'Ativado' : 'Inativo'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Preferência de tema */}
@@ -671,58 +692,20 @@ export function PerfilPage() {
             </div>
             <div>
               <p className="text-sm font-semibold text-on-surface">
-                Configurações, backup e restauração
+                Configurações, lembretes e backup
               </p>
               <p className="text-xs text-on-surface-variant">
-                PIN, biometria, notificações, backup criptografado AES-GCM e
-                restauração
+                PIN, biometria, notificações, backup AES-GCM e resumo para
+                consulta
               </p>
             </div>
           </div>
         </Link>
-
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-          <Link
-            to="/configuracoes"
-            className="flex min-h-[48px] items-center gap-3 rounded-xl bg-surface-container-low p-3.5 shadow-soft transition-colors hover:bg-surface-container"
-          >
-            <Bell
-              className="h-4 w-4 shrink-0 text-tertiary"
-              aria-hidden="true"
-            />
-            <span className="text-xs font-semibold text-on-surface">
-              Lembretes diários
-            </span>
-          </Link>
-
-          <Link
-            to="/configuracoes"
-            className="flex min-h-[48px] items-center gap-3 rounded-xl bg-surface-container-low p-3.5 shadow-soft transition-colors hover:bg-surface-container"
-          >
-            <Database
-              className="h-4 w-4 shrink-0 text-primary"
-              aria-hidden="true"
-            />
-            <span className="text-xs font-semibold text-on-surface">
-              Backup e restauração
-            </span>
-          </Link>
-        </div>
       </section>
 
-      <section
-        aria-label="Privacidade"
-        className="flex items-start gap-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
-      >
-        <ShieldCheck
-          className="mt-0.5 h-5 w-5 shrink-0 text-primary"
-          aria-hidden="true"
-        />
-        <p className="text-xs leading-relaxed text-on-surface-variant">
-          Seus dados permanecem no dispositivo. Campos de sexo, gênero ou
-          anatomia não são obrigatórios para criar ou usar perfis.
-        </p>
-      </section>
+      <p className="px-1 text-center text-[11px] leading-relaxed text-on-surface-variant">
+        Seus dados permanecem localmente no dispositivo.
+      </p>
 
       <Modal
         open={Boolean(deleteTarget)}

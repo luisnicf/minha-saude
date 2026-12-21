@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   Bell,
   CheckCircle2,
+  ChevronDown,
   Download,
   FileSpreadsheet,
   KeyRound,
@@ -102,6 +103,13 @@ export function SettingsPage() {
     useState<PendingImportState | null>(null);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [openSection, setOpenSection] = useState<
+    'security' | 'reminders' | 'backup' | null
+  >(null);
+
+  function toggleSection(key: 'security' | 'reminders' | 'backup') {
+    setOpenSection((prev) => (prev === key ? null : key));
+  }
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -486,10 +494,6 @@ export function SettingsPage() {
         <h1 className="font-display text-2xl text-on-surface">
           Configurações
         </h1>
-        <p className="text-sm text-on-surface-variant">
-          Tema, segurança por PIN, lembretes diários, backup criptografado e
-          resumo para consulta.
-        </p>
       </header>
 
       {statusMessage && (
@@ -548,39 +552,53 @@ export function SettingsPage() {
         </button>
       </section>
 
-      {/* Segurança: PIN de 6 dígitos e biometria */}
+      {/* Segurança: PIN de 6 dígitos e biometria (seção expansível) */}
       <section
         aria-label="Segurança e bloqueio local"
-        className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft"
+        className="overflow-hidden rounded-xl bg-surface-container-low shadow-soft"
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-sage text-primary">
+        <div className="flex items-center justify-between gap-2 p-4">
+          <button
+            type="button"
+            onClick={() => toggleSection('security')}
+            aria-expanded={openSection === 'security'}
+            className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
+          >
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-sage text-primary">
               <Shield className="h-5 w-5" aria-hidden="true" />
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <h2 className="text-sm font-semibold text-on-surface">
-                Bloqueio local (PIN de 6 dígitos)
+                Segurança: PIN e biometria
               </h2>
-              <p className="text-xs text-on-surface-variant">
+              <p className="truncate text-xs text-on-surface-variant">
                 {lockSettings.hasPin
-                  ? 'PIN ativo neste aparelho (protegido com PBKDF2)'
+                  ? `PIN ativo${lockSettings.biometricEnabled && biometricAvailable ? ' • Biometria ativada' : ''}`
                   : 'Nenhum PIN configurado'}
               </p>
             </div>
-          </div>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-on-surface-variant transition-transform duration-150 ${
+                openSection === 'security' ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
+          </button>
 
           {lockSettings.hasPin && (
             <button
               type="button"
               onClick={lockNow}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-on-surface hover:bg-surface-container-high"
+              className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full bg-surface-container px-3 py-1.5 text-xs font-semibold text-on-surface hover:bg-surface-container-high"
             >
               <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Bloquear agora</span>
+              <span>Bloquear</span>
             </button>
           )}
         </div>
+
+        {openSection === 'security' && (
+          <div className="space-y-4 border-t border-outline-variant/30 p-4">
 
         <form onSubmit={(e) => void handleSavePin(e)} className="space-y-3">
           {lockSettings.hasPin && (
@@ -723,24 +741,56 @@ export function SettingsPage() {
             </div>
           </div>
         )}
+          </div>
+        )}
       </section>
 
-      {/* Lembretes diários */}
+      {/* Lembretes diários (seção expansível) */}
       <section
         aria-label="Lembretes diários"
-        className="space-y-4 rounded-xl bg-surface-container-low p-4 shadow-soft"
+        className="overflow-hidden rounded-xl bg-surface-container-low shadow-soft"
       >
-        <div className="flex items-center gap-2.5">
-          <Bell className="h-5 w-5 text-tertiary" aria-hidden="true" />
-          <div>
-            <h2 className="text-sm font-semibold text-on-surface">
-              Lembretes diários
-            </h2>
-            <p className="text-xs text-on-surface-variant">
-              Check-ins opcionais de humor e sono no dispositivo.
-            </p>
+        <button
+          type="button"
+          onClick={() => toggleSection('reminders')}
+          aria-expanded={openSection === 'reminders'}
+          className="flex min-h-[60px] w-full items-center justify-between gap-3 p-4 text-left"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-slate text-tertiary">
+              <Bell className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-on-surface">
+                Lembretes diários
+              </h2>
+              <p className="truncate text-xs text-on-surface-variant">
+                {prefs.mood_reminder_enabled || prefs.sleep_reminder_enabled
+                  ? [
+                      prefs.mood_reminder_enabled
+                        ? `Humor ${prefs.mood_reminder_time}`
+                        : null,
+                      prefs.sleep_reminder_enabled
+                        ? `Sono ${prefs.sleep_reminder_time}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' • ')
+                  : 'Check-ins de humor e sono desativados'}
+                {exactAlarmStatus === 'denied' ? ' • Alarmes pendentes' : ''}
+              </p>
+            </div>
           </div>
-        </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-on-surface-variant transition-transform duration-150 ${
+              openSection === 'reminders' ? 'rotate-180' : ''
+            }`}
+            aria-hidden="true"
+          />
+        </button>
+
+        {openSection === 'reminders' && (
+          <div className="space-y-4 border-t border-outline-variant/30 p-4">
 
         {loading ? (
           <div className="h-20 animate-pulse rounded-lg bg-surface-container" />
@@ -849,6 +899,8 @@ export function SettingsPage() {
             <span>Testar notificação</span>
           </button>
         </div>
+          </div>
+        )}
       </section>
 
       {/* Resumo para consulta */}
@@ -878,14 +930,40 @@ export function SettingsPage() {
         </Link>
       </section>
 
-      {/* Backup e restauração */}
+      {/* Backup e restauração (seção expansível) */}
       <section
         aria-label="Backup e restauração"
-        className="space-y-3 rounded-xl bg-surface-container-low p-4 shadow-soft"
+        className="overflow-hidden rounded-xl bg-surface-container-low shadow-soft"
       >
-        <h2 className="text-sm font-semibold text-on-surface">
-          Backup e restauração local
-        </h2>
+        <button
+          type="button"
+          onClick={() => toggleSection('backup')}
+          aria-expanded={openSection === 'backup'}
+          className="flex min-h-[60px] w-full items-center justify-between gap-3 p-4 text-left"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-sage text-primary">
+              <Download className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-on-surface">
+                Backup e restauração local
+              </h2>
+              <p className="truncate text-xs text-on-surface-variant">
+                Exportar JSON ou AES-256 e restaurar backups locais
+              </p>
+            </div>
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-on-surface-variant transition-transform duration-150 ${
+              openSection === 'backup' ? 'rotate-180' : ''
+            }`}
+            aria-hidden="true"
+          />
+        </button>
+
+        {openSection === 'backup' && (
+          <div className="space-y-3 border-t border-outline-variant/30 p-4">
         <p className="text-xs leading-relaxed text-on-surface-variant">
           Exporte seus perfis, registros e anexos em JSON ou proteja o arquivo
           com criptografia AES-256 por senha. Aceita restauração de backups v1,
@@ -948,6 +1026,8 @@ export function SettingsPage() {
             className="hidden"
           />
         </div>
+          </div>
+        )}
       </section>
 
       {/* Limpeza total */}

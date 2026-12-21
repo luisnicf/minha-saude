@@ -11,7 +11,6 @@ import {
   Pill,
   Plus,
   Smile,
-  TrendingUp,
 } from 'lucide-react';
 import { TrendChart } from '../../shared/components/TrendChart';
 import { useProfile } from '../profile/ProfileProvider';
@@ -191,26 +190,20 @@ export function EvolucaoPage() {
 
   return (
     <div className="space-y-5 px-4 pt-4 pb-8 sm:px-5">
-      <header className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
-              Saúde e Bem-estar
-            </p>
-            <h1 className="font-display text-2xl text-on-surface">Evolução</h1>
-          </div>
-          <Link
-            to="/historico"
-            className="ms-glass-subtle inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-on-surface hover:bg-surface-container-lowest/90"
-          >
-            <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>Linha do tempo</span>
-          </Link>
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
+            Saúde e Bem-estar • {activeProfile?.name ?? 'Perfil'}
+          </p>
+          <h1 className="font-display text-2xl text-on-surface">Evolução</h1>
         </div>
-        <p className="text-xs leading-relaxed text-on-surface-variant">
-          Acompanhe saúde física, sono, humor e rotina de{' '}
-          <strong>{activeProfile?.name ?? 'seu perfil'}</strong> por categoria.
-        </p>
+        <Link
+          to="/historico"
+          className="ms-glass-subtle inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-on-surface hover:bg-surface-container-lowest/90"
+        >
+          <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+          <span>Linha do tempo</span>
+        </Link>
       </header>
 
       <div className="space-y-2.5">
@@ -387,13 +380,21 @@ export function EvolucaoPage() {
                 </div>
               </div>
 
-              <Link
-                to="/humor/novo"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-secondary hover:bg-surface-container-high"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Registrar</span>
-              </Link>
+              <div className="flex items-center gap-1.5">
+                <Link
+                  to="/humor"
+                  className="inline-flex min-h-[40px] items-center rounded-full bg-surface-container/75 px-3 py-1.5 text-xs font-semibold text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
+                >
+                  Histórico
+                </Link>
+                <Link
+                  to="/humor/novo"
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-surface-container px-3.5 py-1.5 text-xs font-semibold text-secondary hover:bg-surface-container-high"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Registrar</span>
+                </Link>
+              </div>
             </div>
 
             {moodSummary ? (
@@ -480,13 +481,21 @@ export function EvolucaoPage() {
                 </div>
               </div>
 
-              <Link
-                to="/sono/novo"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-secondary hover:bg-surface-container-high"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Registrar</span>
-              </Link>
+              <div className="flex items-center gap-1.5">
+                <Link
+                  to="/sono"
+                  className="inline-flex min-h-[40px] items-center rounded-full bg-surface-container/75 px-3 py-1.5 text-xs font-semibold text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
+                >
+                  Histórico
+                </Link>
+                <Link
+                  to="/sono/novo"
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-surface-container px-3.5 py-1.5 text-xs font-semibold text-secondary hover:bg-surface-container-high"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Registrar</span>
+                </Link>
+              </div>
             </div>
 
             {sleepSummary ? (
@@ -555,13 +564,21 @@ export function EvolucaoPage() {
                 </div>
               </div>
 
-              <Link
-                to="/saude-fisica/novo"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-coral hover:bg-surface-container-high"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Registrar</span>
-              </Link>
+              <div className="flex items-center gap-1.5">
+                <Link
+                  to="/saude-fisica"
+                  className="inline-flex min-h-[40px] items-center rounded-full bg-surface-container/75 px-3 py-1.5 text-xs font-semibold text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
+                >
+                  Histórico
+                </Link>
+                <Link
+                  to="/saude-fisica/novo"
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-surface-container px-3.5 py-1.5 text-xs font-semibold text-coral hover:bg-surface-container-high"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Registrar</span>
+                </Link>
+              </div>
             </div>
 
             <div className="mt-3 space-y-2 text-xs font-tabular">
@@ -758,20 +775,10 @@ export function EvolucaoPage() {
             </div>
           )}
 
-          <section
-            aria-label="Acompanhamento informativo"
-            className="ms-glass-subtle flex items-start gap-3 rounded-2xl p-4"
-          >
-            <TrendingUp
-              className="mt-0.5 h-4 w-4 shrink-0 text-primary"
-              aria-hidden="true"
-            />
-            <p className="text-xs leading-relaxed text-on-surface-variant">
-              Indicadores exibidos para apoio à organização pessoal e conversa
-              em consultas. Não substituem avaliação ou diagnóstico
-              profissional.
-            </p>
-          </section>
+          <p className="px-1 text-center text-[11px] leading-relaxed text-on-surface-variant">
+            Indicadores informativos para apoio pessoal. Não substituem
+            avaliação profissional.
+          </p>
         </div>
       )}
     </div>

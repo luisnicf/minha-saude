@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Calendar,
+  ChevronDown,
   ClipboardList,
   Droplets,
   FileText,
@@ -22,7 +23,6 @@ import { PatientAvatar } from '../../shared/components/PatientAvatar';
 import {
   ClinicalIndicatorCard,
   GlassCard,
-  GlassEmptyState,
   GlassListItem,
   SectionHeader,
 } from '../../shared/components/ui/GlassUI';
@@ -105,6 +105,7 @@ export function DashboardPage() {
   const [data, setData] = useState<HomeSummaryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [dismissingPartial, setDismissingPartial] = useState(false);
+  const [updatesExpanded, setUpdatesExpanded] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -551,181 +552,205 @@ export function DashboardPage() {
           </section>
 
           {/* ===============================================================
-              ACOMPANHAMENTO (CONSULTAS, EXAMES, ATUALIZAÇÕES E ATALHOS)
+              ACOMPANHAMENTO (AGENDA, EXAMES E ÚLTIMAS ATUALIZAÇÕES)
              =============================================================== */}
-          <section aria-label="Acompanhamento" className="space-y-4">
+          <section aria-label="Acompanhamento" className="space-y-3.5">
             <SectionHeader
               title="Acompanhamento"
-              subtitle="Agenda, exames recentes e últimas medições"
+              subtitle="Agenda, exames e medições recentes"
               icon={<Sparkles className="h-4 w-4" aria-hidden="true" />}
+              action={
+                <Link
+                  to="/minha-saude"
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-tint-sage/80 px-3 py-1 text-xs font-semibold text-primary hover:bg-tint-sage"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Módulos</span>
+                </Link>
+              }
             />
 
-            {/* Próxima consulta */}
-            <GlassCard as="article" ariaLabel="Próxima consulta">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-tint-slate text-tertiary">
-                    <Calendar className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <div className="text-left">
+            {/* Cartão unificado: Próxima consulta + Exames recentes */}
+            <GlassCard as="article" ariaLabel="Agenda e exames recentes" className="space-y-3.5">
+              {/* Sub-bloco: Próxima consulta */}
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-tint-slate text-tertiary">
+                      <Calendar className="h-4 w-4" aria-hidden="true" />
+                    </span>
                     <h3 className="text-sm font-semibold text-on-surface">
                       Próxima consulta
                     </h3>
-                    <p className="text-xs text-on-surface-variant">
-                      Compromissos futuros agendados
-                    </p>
                   </div>
-                </div>
-                <Link
-                  to="/agenda"
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-surface-container/80 px-3 py-1.5 text-xs font-semibold text-tertiary hover:bg-surface-container-high"
-                >
-                  <span>Agenda</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
-              </div>
-
-              <div className="mt-3">
-                {readyData?.nextAppointment ? (
-                  <GlassListItem
-                    title={readyData.nextAppointment.title}
-                    subtitle={[
-                      formatDateBr(
-                        readyData.nextAppointment.date_time,
-                        "dd/MM/yyyy 'às' HH:mm"
-                      ),
-                      readyData.nextAppointment.doctor_name,
-                      readyData.nextAppointment.location_name,
-                    ]
-                      .filter(Boolean)
-                      .join(' • ')}
-                    to="/agenda"
-                    trailing={
-                      <span className="rounded-full bg-tint-slate px-2.5 py-1 text-[11px] font-semibold text-tertiary">
-                        Agendada
-                      </span>
-                    }
-                  />
-                ) : (
-                  <GlassEmptyState
-                    title="Nenhuma consulta futura agendada"
-                    description="Agende consultas e retornos para receber lembretes locais."
-                    action={
+                  <div className="flex items-center gap-1.5">
+                    {!readyData?.nextAppointment && (
                       <Link
                         to="/agenda/novo"
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
                       >
                         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Agendar consulta</span>
+                        <span>Agendar</span>
                       </Link>
-                    }
-                  />
-                )}
-              </div>
-            </GlassCard>
+                    )}
+                    <Link
+                      to="/agenda"
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-surface-container/80 px-3 py-1 text-xs font-semibold text-tertiary hover:bg-surface-container-high"
+                    >
+                      <span>Agenda</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
+                  </div>
+                </div>
 
-            {/* Exames recentes */}
-            <GlassCard as="article" ariaLabel="Exames recentes">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-tint-slate text-tertiary">
-                    <FileText className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <div className="text-left">
+                <div className="mt-2.5">
+                  {readyData?.nextAppointment ? (
+                    <GlassListItem
+                      title={readyData.nextAppointment.title}
+                      subtitle={[
+                        formatDateBr(
+                          readyData.nextAppointment.date_time,
+                          "dd/MM/yyyy 'às' HH:mm"
+                        ),
+                        readyData.nextAppointment.doctor_name,
+                        readyData.nextAppointment.location_name,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
+                      to="/agenda"
+                      trailing={
+                        <span className="rounded-full bg-tint-slate px-2.5 py-1 text-[11px] font-semibold text-tertiary">
+                          Agendada
+                        </span>
+                      }
+                    />
+                  ) : (
+                    <p className="text-xs text-on-surface-variant">
+                      Nenhuma consulta futura agendada.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Sub-bloco: Exames recentes */}
+              <div className="border-t border-outline-variant/30 pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-tint-slate text-tertiary">
+                      <FileText className="h-4 w-4" aria-hidden="true" />
+                    </span>
                     <h3 className="text-sm font-semibold text-on-surface">
                       Exames recentes
                     </h3>
-                    <p className="text-xs text-on-surface-variant">
-                      Resultados e documentos locais
-                    </p>
                   </div>
+                  <Link
+                    to="/exames"
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-surface-container/80 px-3 py-1 text-xs font-semibold text-tertiary hover:bg-surface-container-high"
+                  >
+                    <span>Exames</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Link>
                 </div>
-                <Link
-                  to="/exames"
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-surface-container/80 px-3 py-1.5 text-xs font-semibold text-tertiary hover:bg-surface-container-high"
-                >
-                  <span>Exames</span>
-                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </Link>
-              </div>
 
-              <div className="mt-3">
-                {readyData && readyData.recentExams.length > 0 ? (
-                  <ul className="space-y-2">
-                    {readyData.recentExams.map((exam) => {
-                      const examDate = exam.performed_at || exam.requested_at;
-                      return (
-                        <li key={exam.id}>
-                          <GlassListItem
-                            title={exam.name}
-                            subtitle={[
-                              examDate ? formatDateBr(examDate) : 'Sem data',
-                              exam.category,
-                            ]
-                              .filter(Boolean)
-                              .join(' • ')}
-                            to="/exames"
-                            trailing={
-                              <span className="rounded-full bg-tint-slate/85 px-2.5 py-1 text-[11px] font-semibold text-tertiary">
-                                {formatExamStatusLabel(exam.status)}
-                              </span>
-                            }
-                          />
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-on-surface-variant">
-                    Nenhum exame registrado até o momento.
-                  </p>
-                )}
+                <div className="mt-2.5">
+                  {readyData && readyData.recentExams.length > 0 ? (
+                    <ul className="space-y-2">
+                      {readyData.recentExams.map((exam) => {
+                        const examDate = exam.performed_at || exam.requested_at;
+                        return (
+                          <li key={exam.id}>
+                            <GlassListItem
+                              title={exam.name}
+                              subtitle={[
+                                examDate ? formatDateBr(examDate) : 'Sem data',
+                                exam.category,
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
+                              to="/exames"
+                              trailing={
+                                <span className="rounded-full bg-tint-slate/85 px-2.5 py-1 text-[11px] font-semibold text-tertiary">
+                                  {formatExamStatusLabel(exam.status)}
+                                </span>
+                              }
+                            />
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-on-surface-variant">
+                      Nenhum exame registrado até o momento.
+                    </p>
+                  )}
+                </div>
               </div>
             </GlassCard>
 
-            {/* Últimas atualizações (com data exata de cada medição) */}
+            {/* Últimas atualizações (compacto, expansível sob demanda) */}
             <GlassCard as="article" ariaLabel="Últimas atualizações">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-tint-lavender text-secondary">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-tint-lavender text-secondary">
                     <Activity className="h-4 w-4" aria-hidden="true" />
                   </span>
-                  <div className="text-left">
-                    <h3 className="text-sm font-semibold text-on-surface">
-                      Últimas atualizações
-                    </h3>
-                    <p className="text-xs text-on-surface-variant">
-                      Medições e registros mais recentes com data
-                    </p>
-                  </div>
+                  <h3 className="text-sm font-semibold text-on-surface">
+                    Últimas atualizações
+                  </h3>
                 </div>
                 <Link
                   to="/evolucao"
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-surface-container/80 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-surface-container-high"
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-surface-container/80 px-3 py-1 text-xs font-semibold text-primary hover:bg-surface-container-high"
                 >
                   <span>Evolução</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
               </div>
 
-              <div className="mt-3">
+              <div className="mt-2.5">
                 {readyData && readyData.recentUpdates.length > 0 ? (
-                  <ul className="space-y-2">
-                    {readyData.recentUpdates.map((item) => (
-                      <li key={item.id}>
-                        <GlassListItem
-                          title={item.label}
-                          subtitle={`Atualizado em ${formatDateBr(item.dateIso, "dd/MM/yyyy 'às' HH:mm")}`}
-                          to={item.to}
-                          trailing={
-                            <span className="text-xs font-semibold text-on-surface font-tabular">
-                              {item.value}
-                            </span>
-                          }
+                  <>
+                    <ul className="space-y-2">
+                      {(updatesExpanded
+                        ? readyData.recentUpdates
+                        : readyData.recentUpdates.slice(0, 1)
+                      ).map((item) => (
+                        <li key={item.id}>
+                          <GlassListItem
+                            title={item.label}
+                            subtitle={`Em ${formatDateBr(item.dateIso, "dd/MM/yyyy 'às' HH:mm")}`}
+                            to={item.to}
+                            trailing={
+                              <span className="text-xs font-semibold text-on-surface font-tabular">
+                                {item.value}
+                              </span>
+                            }
+                          />
+                        </li>
+                      ))}
+                    </ul>
+
+                    {readyData.recentUpdates.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setUpdatesExpanded((prev) => !prev)}
+                        aria-expanded={updatesExpanded}
+                        className="mt-2 inline-flex min-h-[36px] w-full items-center justify-center gap-1 rounded-xl bg-surface-container/60 px-3 py-1.5 text-xs font-semibold text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
+                      >
+                        <span>
+                          {updatesExpanded
+                            ? 'Mostrar menos'
+                            : `Ver mais ${readyData.recentUpdates.length - 1} registro(s)`}
+                        </span>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                            updatesExpanded ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
                         />
-                      </li>
-                    ))}
-                  </ul>
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <p className="text-xs text-on-surface-variant">
                     Nenhuma medição ou registro recente encontrado.
@@ -733,51 +758,6 @@ export function DashboardPage() {
                 )}
               </div>
             </GlassCard>
-
-            {/* Atalhos frequentes (enxutos e equilibrados) */}
-            <div className="space-y-2.5">
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                <Link
-                  to="/saude-fisica/novo"
-                  className="ms-glass-card flex min-h-[48px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-semibold text-on-surface transition-transform hover:-translate-y-0.5"
-                >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-tint-coral text-coral">
-                    <Activity className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <span className="truncate">Nova medição</span>
-                </Link>
-
-                <Link
-                  to="/exames/novo"
-                  className="ms-glass-card flex min-h-[48px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-semibold text-on-surface transition-transform hover:-translate-y-0.5"
-                >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-tint-slate text-tertiary">
-                    <FileText className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <span className="truncate">Novo exame</span>
-                </Link>
-
-                <Link
-                  to="/agenda/novo"
-                  className="ms-glass-card flex min-h-[48px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-semibold text-on-surface transition-transform hover:-translate-y-0.5"
-                >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-tint-sage text-primary">
-                    <Calendar className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <span className="truncate">Nova consulta</span>
-                </Link>
-
-                <Link
-                  to="/minha-saude"
-                  className="ms-glass-card flex min-h-[48px] items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-xs font-semibold text-on-surface transition-transform hover:-translate-y-0.5"
-                >
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-tint-lavender text-secondary">
-                    <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                  <span className="truncate">Todos módulos</span>
-                </Link>
-              </div>
-            </div>
           </section>
         </>
       )}
