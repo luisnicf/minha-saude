@@ -396,7 +396,7 @@ export function DashboardPage() {
 
       {loading && !readyData ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[1, 2, 3, 4].map((idx) => (
               <div
                 key={idx}
@@ -427,7 +427,7 @@ export function DashboardPage() {
               }
             />
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               <ClinicalIndicatorCard
                 label="Tipo sanguíneo"
                 value={bloodTypeDisplay}
@@ -478,14 +478,17 @@ export function DashboardPage() {
 
             {/* Medicamentos em uso */}
             <GlassCard as="article" ariaLabel="Medicamentos em uso">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2.5">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-tint-sage text-primary">
                     <Pill className="h-4 w-4" aria-hidden="true" />
                   </span>
-                  <div className="text-left">
+                  <div className="min-w-0 text-left">
                     <h3 className="text-sm font-semibold text-on-surface">
-                      Medicamentos em uso ({activeMedications.length})
+                      Medicamentos em uso{' '}
+                      <span className="whitespace-nowrap">
+                        ({activeMedications.length})
+                      </span>
                     </h3>
                     <p className="text-xs text-on-surface-variant font-tabular">
                       {todayDoses.length > 0
@@ -570,8 +573,9 @@ export function DashboardPage() {
               }
             />
 
-            {/* Cartão unificado: Próxima consulta + Exames recentes */}
-            <GlassCard as="article" ariaLabel="Agenda e exames recentes" className="space-y-3.5">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
+              {/* Cartão unificado: Próxima consulta + Exames recentes */}
+              <GlassCard as="article" ariaLabel="Agenda e exames recentes" className="space-y-3.5">
               {/* Sub-bloco: Próxima consulta */}
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -758,6 +762,7 @@ export function DashboardPage() {
                 )}
               </div>
             </GlassCard>
+            </div>
           </section>
         </>
       )}

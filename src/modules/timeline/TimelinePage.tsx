@@ -280,7 +280,7 @@ export function TimelinePage() {
       <div
         role="group"
         aria-label="Filtrar por categoria"
-        className="flex gap-2 overflow-x-auto pb-1"
+        className="ms-tabs-scroll flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible"
       >
         {CATEGORY_FILTERS.map((tab) => {
           const active = category === tab.id;
@@ -320,7 +320,7 @@ export function TimelinePage() {
             onChange={(e) =>
               setPeriodDays(e.target.value as '7' | '30' | '90' | 'all')
             }
-            className="min-h-[44px] rounded-full border border-outline-variant bg-surface-container-lowest px-3 py-1.5 text-xs font-semibold text-on-surface disabled:opacity-50"
+            className="h-11 rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 text-xs font-semibold text-on-surface disabled:opacity-50"
           >
             <option value="7">Últimos 7 dias</option>
             <option value="30">Últimos 30 dias</option>
@@ -341,7 +341,7 @@ export function TimelinePage() {
             type="date"
             value={exactDate}
             onChange={(e) => setExactDate(e.target.value)}
-            className="min-h-[44px] rounded-full border border-outline-variant bg-surface-container-lowest px-3 py-1.5 text-xs font-tabular text-on-surface"
+            className="h-11 rounded-full border border-outline-variant bg-surface-container-lowest px-3.5 text-xs font-tabular text-on-surface"
           />
           {exactDate && (
             <button

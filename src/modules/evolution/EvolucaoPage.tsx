@@ -289,12 +289,12 @@ export function EvolucaoPage() {
               aria-label="Adesão a medicamentos"
               className="ms-glass-card rounded-2xl p-4"
             >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-sage text-primary">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-sage text-primary">
                   <Pill className="h-5 w-5" aria-hidden="true" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-sm font-semibold text-on-surface">
                     Adesão a medicamentos ({days} dias)
                   </h2>
@@ -363,12 +363,12 @@ export function EvolucaoPage() {
               aria-label="Panorama de humor"
               className="ms-glass-card rounded-2xl p-4"
             >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-lavender text-secondary">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-lavender text-secondary">
                   <Smile className="h-5 w-5" aria-hidden="true" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-sm font-semibold text-on-surface">
                     Humor ({days} dias)
                   </h2>
@@ -548,12 +548,12 @@ export function EvolucaoPage() {
               aria-label="Panorama de saúde física"
               className="ms-glass-card rounded-2xl p-4"
             >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-coral text-coral">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-coral text-coral">
                   <Activity className="h-5 w-5" aria-hidden="true" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h2 className="text-sm font-semibold text-on-surface">
                     Saúde física ({days} dias)
                   </h2>

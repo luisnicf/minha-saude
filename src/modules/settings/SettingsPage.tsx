@@ -791,6 +791,21 @@ export function SettingsPage() {
 
         {openSection === 'reminders' && (
           <div className="space-y-4 border-t border-outline-variant/30 p-4">
+        {!nativeFileService.isNative() && (
+          <div
+            role="note"
+            className="rounded-lg bg-tint-slate/70 px-3.5 py-2.5 text-xs leading-relaxed text-on-surface-variant"
+          >
+            <p className="font-semibold text-on-surface">
+              Lembretes em segundo plano na versão Web
+            </p>
+            <p className="mt-0.5">
+              Os alertas automáticos no sistema operacional funcionam no
+              aplicativo Android. Na versão web, seus horários continuam salvos
+              localmente e incluídos no backup.
+            </p>
+          </div>
+        )}
 
         {loading ? (
           <div className="h-20 animate-pulse rounded-lg bg-surface-container" />

@@ -145,6 +145,13 @@ class DatabaseService {
       }
       await this.executeRaw('PRAGMA foreign_keys = ON;', false);
     } else {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.storage &&
+        typeof navigator.storage.persist === 'function'
+      ) {
+        void navigator.storage.persist().catch(() => undefined);
+      }
       const SQL = await initSqlJs({
         locateFile: () => sqlWasmUrl,
       });

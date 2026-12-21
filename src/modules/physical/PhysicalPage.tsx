@@ -108,10 +108,10 @@ export function PhysicalPage() {
     return slice.map((item) => {
       const pct =
         range === 0
-          ? 60
+          ? 65
           : Math.min(
-              100,
-              Math.max(20, ((item.weight_kg - min) / range) * 80 + 20)
+              96,
+              Math.max(40, ((item.weight_kg - min) / range) * 56 + 40)
             );
       return { item, pct };
     });
@@ -178,7 +178,7 @@ export function PhysicalPage() {
       <div
         role="tablist"
         aria-label="Tipo de medida"
-        className="flex gap-2 overflow-x-auto pb-1"
+        className="ms-tabs-scroll flex flex-wrap gap-2 pb-1"
       >
         {(
           [
@@ -221,18 +221,18 @@ export function PhysicalPage() {
               <h2 className="text-sm font-semibold text-on-surface">
                 Evolução recente (kg)
               </h2>
-              <div className="mt-4 grid h-24 grid-cols-7 items-end gap-2">
+              <div className="mt-4 flex h-28 items-end justify-around gap-3">
                 {weightChartPoints.map(({ item, pct }) => (
                   <div
                     key={item.id}
-                    className="flex h-full flex-col items-center justify-end gap-1"
+                    className="flex h-full min-w-[44px] flex-1 max-w-[72px] flex-col items-center justify-end gap-1"
                   >
                     <span className="text-[10px] font-tabular text-on-surface-variant">
                       {formatDecimalPt(item.weight_kg)}
                     </span>
                     <div
                       style={{ height: `${pct}%` }}
-                      className="w-4 rounded-t-full bg-primary"
+                      className="w-5 rounded-t-full bg-primary transition-all"
                     />
                     <span className="text-[10px] font-tabular text-on-surface-variant">
                       {format(parseISO(item.recorded_at), 'dd/MM')}

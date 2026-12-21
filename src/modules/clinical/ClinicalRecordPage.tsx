@@ -352,7 +352,7 @@ export function ClinicalRecordPage() {
       {/* Navegação por seções independentes */}
       <nav
         aria-label="Seções do Prontuário"
-        className="flex gap-2 overflow-x-auto pb-1"
+        className="ms-tabs-scroll flex gap-2 overflow-x-auto pb-1 md:flex-wrap md:overflow-visible"
       >
         {navItems.map((item) => {
           const IconComp = item.icon;

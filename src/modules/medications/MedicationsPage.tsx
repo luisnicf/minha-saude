@@ -199,9 +199,9 @@ export function MedicationsPage() {
 
         <Link
           to="/medicamentos/novo"
-          className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container"
+          className="inline-flex min-h-[48px] shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft transition-colors hover:bg-primary-container"
         >
-          <Plus className="h-4 w-4" aria-hidden="true" />
+          <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Novo item</span>
         </Link>
       </header>
@@ -209,7 +209,7 @@ export function MedicationsPage() {
       <div
         role="tablist"
         aria-label="Seções de medicamentos"
-        className="flex gap-2 overflow-x-auto pb-1"
+        className="ms-tabs-scroll flex flex-wrap gap-2 pb-1"
       >
         {(
           [
@@ -227,7 +227,7 @@ export function MedicationsPage() {
               role="tab"
               aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold transition-colors ${
                 active
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-surface-container-low text-on-surface-variant hover:bg-surface-container'

@@ -42,8 +42,8 @@ export function OnboardingCanvas({
       </div>
 
       <div
-        className={`relative z-10 mx-auto flex min-h-screen w-full max-w-md flex-col px-6 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-[calc(1.75rem+env(safe-area-inset-bottom))] ${
-          centered ? 'items-center justify-center' : ''
+        className={`relative z-10 mx-auto flex min-h-screen w-full flex-col px-5 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-[calc(1.75rem+env(safe-area-inset-bottom))] sm:px-6 ${
+          centered ? 'max-w-md items-center justify-center' : 'max-w-md sm:max-w-lg'
         }`}
       >
         {children}

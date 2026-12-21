@@ -196,7 +196,7 @@ export function MinhaSaudePage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {activeSpecialized.map((mod) => {
               const IconComponent = mod.icon;
               return (
@@ -233,7 +233,7 @@ export function MinhaSaudePage() {
 
       <section
         aria-label="Módulos principais"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
       >
         {CORE_MODULES.map((mod) => {
           const IconComponent = mod.icon;
