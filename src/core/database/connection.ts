@@ -12,6 +12,105 @@ const DB_NAME = 'minha_saude_db';
 const IDB_NAME = 'minha_saude_web_store';
 const IDB_STORE = 'sqlite_files';
 
+export type WebStorageErrorCode =
+  | 'QUOTA_EXCEEDED'
+  | 'IDB_UNAVAILABLE'
+  | 'IDB_WRITE_FAILED'
+  | 'IDB_READ_FAILED'
+  | 'DB_CORRUPTED';
+
+export class WebStorageError extends Error {
+  public readonly code: WebStorageErrorCode;
+  public readonly originalError?: unknown;
+
+  constructor(
+    code: WebStorageErrorCode,
+    message: string,
+    originalError?: unknown
+  ) {
+    super(message);
+    this.name = 'WebStorageError';
+    this.code = code;
+    this.originalError = originalError;
+  }
+}
+
+export function isQuotaExceededError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { name?: unknown; code?: unknown; message?: unknown };
+  const name = typeof err.name === 'string' ? err.name : '';
+  const message = typeof err.message === 'string' ? err.message.toLowerCase() : '';
+  return (
+    name === 'QuotaExceededError' ||
+    name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    err.code === 22 ||
+    err.code === 1014 ||
+    message.includes('quota') ||
+    message.includes('storage full')
+  );
+}
+
+function isHeadlessTestWithoutIndexedDb(): boolean {
+  return (
+    typeof indexedDB === 'undefined' &&
+    (typeof window === 'undefined' || import.meta.env.MODE === 'test')
+  );
+}
+
+function openWebIndexedDb(): Promise<IDBDatabase> {
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(
+      new WebStorageError(
+        'IDB_UNAVAILABLE',
+        'O armazenamento local (IndexedDB) está indisponível neste navegador. Verifique se o modo privado restrito está ativo ou tente outro navegador.'
+      )
+    );
+  }
+
+  return new Promise((resolve, reject) => {
+    let req: IDBOpenDBRequest;
+    try {
+      req = indexedDB.open(IDB_NAME, 1);
+    } catch (error) {
+      reject(
+        new WebStorageError(
+          'IDB_UNAVAILABLE',
+          'Não foi possível acessar o armazenamento local (IndexedDB) deste navegador.',
+          error
+        )
+      );
+      return;
+    }
+
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(IDB_STORE)) {
+        req.result.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => {
+      const err = req.error;
+      reject(
+        new WebStorageError(
+          isQuotaExceededError(err) ? 'QUOTA_EXCEEDED' : 'IDB_UNAVAILABLE',
+          isQuotaExceededError(err)
+            ? 'Sem espaço disponível no navegador para abrir o armazenamento local.'
+            : 'O armazenamento local (IndexedDB) está bloqueado ou indisponível neste navegador.',
+          err
+        )
+      );
+    };
+    req.onblocked = () => {
+      reject(
+        new WebStorageError(
+          'IDB_UNAVAILABLE',
+          'O armazenamento local está bloqueado por outra aba aberta do Minha Saúde. Feche outras abas e tente novamente.'
+        )
+      );
+    };
+  });
+}
+
 function sanitizeParams(params: unknown[]): SqlValue[] {
   return params.map((p) => {
     if (p === undefined || p === null) return null;
@@ -20,63 +119,178 @@ function sanitizeParams(params: unknown[]): SqlValue[] {
   });
 }
 
-async function loadWebDbBytes(): Promise<Uint8Array | null> {
-  return new Promise((resolve) => {
+export async function loadWebDbBytes(): Promise<Uint8Array | null> {
+  if (isHeadlessTestWithoutIndexedDb()) return null;
+
+  const database = await openWebIndexedDb();
+  return new Promise((resolve, reject) => {
     try {
-      const req = indexedDB.open(IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        req.result.createObjectStore(IDB_STORE);
-      };
-      req.onsuccess = () => {
-        const database = req.result;
-        const tx = database.transaction(IDB_STORE, 'readonly');
-        const getReq = tx.objectStore(IDB_STORE).get(DB_NAME);
-        getReq.onsuccess = () => {
-          const result = (getReq.result as Uint8Array) ?? null;
-          database.close();
-          resolve(result);
-        };
-        getReq.onerror = () => {
-          database.close();
+      const tx = database.transaction(IDB_STORE, 'readonly');
+      const getReq = tx.objectStore(IDB_STORE).get(DB_NAME);
+      getReq.onsuccess = () => {
+        const raw = getReq.result;
+        database.close();
+        if (raw === undefined || raw === null) {
           resolve(null);
-        };
+          return;
+        }
+        if (raw instanceof Uint8Array) {
+          if (raw.byteLength === 0) {
+            reject(
+              new WebStorageError(
+                'DB_CORRUPTED',
+                'Os dados locais armazenados estão vazios ou corrompidos.'
+              )
+            );
+            return;
+          }
+          resolve(raw);
+          return;
+        }
+        if (raw instanceof ArrayBuffer) {
+          if (raw.byteLength === 0) {
+            reject(
+              new WebStorageError(
+                'DB_CORRUPTED',
+                'Os dados locais armazenados estão vazios ou corrompidos.'
+              )
+            );
+            return;
+          }
+          resolve(new Uint8Array(raw));
+          return;
+        }
+        reject(
+          new WebStorageError(
+            'DB_CORRUPTED',
+            'Formato inesperado encontrado no banco de dados local.'
+          )
+        );
       };
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
+      getReq.onerror = () => {
+        const err = getReq.error;
+        database.close();
+        reject(
+          new WebStorageError(
+            'IDB_READ_FAILED',
+            'Não foi possível ler o banco de dados salvo no navegador.',
+            err
+          )
+        );
+      };
+      tx.onabort = () => {
+        const err = tx.error;
+        database.close();
+        reject(
+          new WebStorageError(
+            'IDB_READ_FAILED',
+            'A leitura do armazenamento local foi interrompida.',
+            err
+          )
+        );
+      };
+    } catch (error) {
+      database.close();
+      reject(
+        new WebStorageError(
+          'IDB_READ_FAILED',
+          'Falha inesperada ao acessar o banco de dados local.',
+          error
+        )
+      );
     }
   });
 }
 
-async function saveWebDbBytes(bytes: Uint8Array): Promise<void> {
-  return new Promise((resolve) => {
+export async function saveWebDbBytes(bytes: Uint8Array): Promise<void> {
+  if (isHeadlessTestWithoutIndexedDb()) return;
+
+  const database = await openWebIndexedDb();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      database.close();
+      if (isQuotaExceededError(err)) {
+        reject(
+          new WebStorageError(
+            'QUOTA_EXCEEDED',
+            'Sem espaço disponível no navegador para salvar seus dados. Libere espaço ou exporte um backup em Configurações.',
+            err
+          )
+        );
+        return;
+      }
+      reject(
+        new WebStorageError(
+          'IDB_WRITE_FAILED',
+          'Não foi possível gravar seus dados no armazenamento local do navegador. Tente novamente ou exporte um backup.',
+          err
+        )
+      );
+    };
+
     try {
-      const req = indexedDB.open(IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        if (!req.result.objectStoreNames.contains(IDB_STORE)) {
-          req.result.createObjectStore(IDB_STORE);
-        }
+      const tx = database.transaction(IDB_STORE, 'readwrite');
+      const putReq = tx.objectStore(IDB_STORE).put(bytes, DB_NAME);
+      putReq.onerror = () => fail(putReq.error);
+      tx.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        database.close();
+        resolve();
       };
-      req.onsuccess = () => {
-        const database = req.result;
-        const tx = database.transaction(IDB_STORE, 'readwrite');
-        tx.objectStore(IDB_STORE).put(bytes, DB_NAME);
-        tx.oncomplete = () => {
-          database.close();
-          resolve();
-        };
-        tx.onerror = () => {
-          database.close();
-          resolve();
-        };
-        tx.onabort = () => {
-          database.close();
-          resolve();
-        };
+      tx.onerror = () => fail(tx.error ?? putReq.error);
+      tx.onabort = () => fail(tx.error ?? putReq.error);
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
+
+async function deleteWebDbBytes(): Promise<void> {
+  if (isHeadlessTestWithoutIndexedDb()) return;
+  const database = await openWebIndexedDb();
+  return new Promise((resolve, reject) => {
+    try {
+      const tx = database.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(DB_NAME);
+      tx.oncomplete = () => {
+        database.close();
+        resolve();
       };
-      req.onerror = () => resolve();
-    } catch {
-      resolve();
+      tx.onerror = () => {
+        const err = tx.error;
+        database.close();
+        reject(
+          new WebStorageError(
+            'IDB_WRITE_FAILED',
+            'Não foi possível limpar o registro corrompido no armazenamento local.',
+            err
+          )
+        );
+      };
+      tx.onabort = () => {
+        const err = tx.error;
+        database.close();
+        reject(
+          new WebStorageError(
+            'IDB_WRITE_FAILED',
+            'A limpeza do armazenamento local foi interrompida.',
+            err
+          )
+        );
+      };
+    } catch (error) {
+      database.close();
+      reject(
+        new WebStorageError(
+          'IDB_WRITE_FAILED',
+          'Falha ao limpar o armazenamento local.',
+          error
+        )
+      );
     }
   });
 }
@@ -90,6 +304,8 @@ export interface TransactionClient {
   exec: (sql: string) => Promise<void>;
 }
 
+export type PersistenceErrorListener = (error: WebStorageError | null) => void;
+
 class DatabaseService {
   private nativeSqlite: SQLiteConnection | null = null;
   private nativeDb: SQLiteDBConnection | null = null;
@@ -99,6 +315,64 @@ class DatabaseService {
   private transactionActive = false;
   private transactionQueue: Promise<void> = Promise.resolve();
   private persistQueue: Promise<void> = Promise.resolve();
+  private lastPersistenceError: WebStorageError | null = null;
+  private persistenceListeners = new Set<PersistenceErrorListener>();
+
+  public onPersistenceError(listener: PersistenceErrorListener): () => void {
+    this.persistenceListeners.add(listener);
+    if (this.lastPersistenceError) {
+      listener(this.lastPersistenceError);
+    }
+    return () => {
+      this.persistenceListeners.delete(listener);
+    };
+  }
+
+  public getLastPersistenceError(): WebStorageError | null {
+    return this.lastPersistenceError;
+  }
+
+  public clearPersistenceError(): void {
+    this.notifyPersistenceError(null);
+  }
+
+  private notifyPersistenceError(error: WebStorageError | null): void {
+    this.lastPersistenceError = error;
+    for (const listener of this.persistenceListeners) {
+      listener(error);
+    }
+  }
+
+  public async exportRawStoredWebDbBytes(): Promise<Uint8Array | null> {
+    if (this.isNative) return null;
+    try {
+      return await loadWebDbBytes();
+    } catch {
+      return null;
+    }
+  }
+
+  public async resetCorruptedWebDb(
+    confirmation: 'CONFIRMAR_REDEFINICAO_BANCO_CORROMPIDO'
+  ): Promise<void> {
+    if (confirmation !== 'CONFIRMAR_REDEFINICAO_BANCO_CORROMPIDO') {
+      throw new Error('Confirmação explícita obrigatória para redefinir o banco.');
+    }
+    if (this.isNative) return;
+    if (this.webDb) {
+      try {
+        this.webDb.close();
+      } catch {
+        // ignora erro ao fechar instância inválida
+      }
+      this.webDb = null;
+    }
+    this.initPromise = null;
+    this.transactionActive = false;
+    await deleteWebDbBytes();
+    this.notifyPersistenceError(null);
+    await this.initialize();
+  }
 
   public async initialize(): Promise<void> {
     if (this.nativeDb || this.webDb) return;
@@ -156,7 +430,28 @@ class DatabaseService {
         locateFile: () => sqlWasmUrl,
       });
       const saved = await loadWebDbBytes();
-      this.webDb = saved ? new SQL.Database(saved) : new SQL.Database();
+      if (saved) {
+        try {
+          this.webDb = new SQL.Database(saved);
+          this.webDb.exec('PRAGMA quick_check;');
+        } catch (error) {
+          if (this.webDb) {
+            try {
+              this.webDb.close();
+            } catch {
+              // ignora falha ao fechar banco inválido
+            }
+            this.webDb = null;
+          }
+          throw new WebStorageError(
+            'DB_CORRUPTED',
+            'O banco de dados local salvo neste navegador parece estar corrompido. Seus bytes originais não foram apagados.',
+            error
+          );
+        }
+      } else {
+        this.webDb = new SQL.Database();
+      }
       this.webDb.exec('PRAGMA foreign_keys = ON;');
     }
 
@@ -358,7 +653,25 @@ class DatabaseService {
         () => saveWebDbBytes(bytes)
       );
       this.persistQueue = nextPersist.catch(() => undefined);
-      await nextPersist;
+      try {
+        await nextPersist;
+        if (this.lastPersistenceError) {
+          this.notifyPersistenceError(null);
+        }
+      } catch (error) {
+        const storageError =
+          error instanceof WebStorageError
+            ? error
+            : new WebStorageError(
+                isQuotaExceededError(error)
+                  ? 'QUOTA_EXCEEDED'
+                  : 'IDB_WRITE_FAILED',
+                'Não foi possível salvar os dados no armazenamento local do navegador.',
+                error
+              );
+        this.notifyPersistenceError(storageError);
+        throw storageError;
+      }
     }
   }
 }

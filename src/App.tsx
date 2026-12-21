@@ -1,6 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { db } from './core/database/connection';
+import {
+  db,
+  WebStorageError,
+  type WebStorageErrorCode,
+} from './core/database/connection';
 import { rescheduleAllNotifications } from './core/notifications/notificationSync';
 import { AppLockProvider, useAppLock } from './core/security/appLockProvider';
 import { flushPendingAttachmentDeletions } from './core/storage/attachmentCleanupQueue';
@@ -240,49 +244,186 @@ function AppLockGate({ routerBase }: { routerBase: string | undefined }) {
 
 export function App() {
   const [dbReady, setDbReady] = useState(false);
-  const [dbError, setDbError] = useState<string | null>(null);
+  const [dbError, setDbError] = useState<{
+    message: string;
+    code: WebStorageErrorCode | null;
+  } | null>(null);
+  const [persistenceError, setPersistenceError] =
+    useState<WebStorageError | null>(null);
+  const [confirmCorruptedReset, setConfirmCorruptedReset] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-
-    async function init() {
-      try {
-        await db.initialize();
-        void nativeFileService.cleanupExportCache();
-        void flushPendingAttachmentDeletions().catch(() => undefined);
-        void rescheduleAllNotifications().catch((err) => {
-          console.error('Erro ao sincronizar lembretes locais:', err);
-        });
-        if (active) {
-          setDbReady(true);
-        }
-      } catch (err) {
-        console.error('Erro ao inicializar banco de dados:', err);
-        if (active) {
-          setDbError(
+  const initializeDb = useCallback(async () => {
+    setDbError(null);
+    setRecoveryNotice(null);
+    try {
+      await db.initialize();
+      void nativeFileService.cleanupExportCache();
+      void flushPendingAttachmentDeletions().catch(() => undefined);
+      void rescheduleAllNotifications().catch((err) => {
+        console.error('Erro ao sincronizar lembretes locais:', err);
+      });
+      setDbReady(true);
+    } catch (err) {
+      console.error('Erro ao inicializar banco de dados:', err);
+      setDbReady(false);
+      if (err instanceof WebStorageError) {
+        setDbError({ message: err.message, code: err.code });
+      } else {
+        setDbError({
+          message:
             err instanceof Error
               ? err.message
-              : 'Falha ao iniciar o armazenamento local.'
-          );
-        }
+              : 'Falha ao iniciar o armazenamento local.',
+          code: null,
+        });
       }
     }
-
-    void init();
-    return () => {
-      active = false;
-    };
   }, []);
 
+  useEffect(() => {
+    const unsubscribe = db.onPersistenceError((err) => {
+      setPersistenceError(err);
+    });
+    void Promise.resolve().then(() => initializeDb());
+    return () => {
+      unsubscribe();
+    };
+  }, [initializeDb]);
+
+  async function handleExportCorruptedRawDb() {
+    setRecoveryNotice(null);
+    const bytes = await db.exportRawStoredWebDbBytes();
+    if (!bytes) {
+      setRecoveryNotice(
+        'Não foi possível ler os bytes brutos do banco no IndexedDB.'
+      );
+      return;
+    }
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy.buffer], {
+      type: 'application/octet-stream',
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    await nativeFileService.exportBinaryFile({
+      fileName: `minha-saude-banco-bruto-${stamp}.sqlite`,
+      blob,
+      shareTitle: 'Cópia bruta do banco Minha Saúde',
+    });
+    setRecoveryNotice(
+      'Cópia bruta do banco exportada. Guarde este arquivo antes de redefinir.'
+    );
+  }
+
+  async function handleConfirmedResetCorruptedDb() {
+    if (!confirmCorruptedReset) return;
+    setRecovering(true);
+    setRecoveryNotice(null);
+    try {
+      await db.resetCorruptedWebDb('CONFIRMAR_REDEFINICAO_BANCO_CORROMPIDO');
+      setConfirmCorruptedReset(false);
+      setDbError(null);
+      setDbReady(true);
+    } catch (err) {
+      setRecoveryNotice(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível redefinir o armazenamento local.'
+      );
+    } finally {
+      setRecovering(false);
+    }
+  }
+
   if (dbError) {
+    const isCorrupted = dbError.code === 'DB_CORRUPTED';
+    const isQuota = dbError.code === 'QUOTA_EXCEEDED';
+
     return (
       <ThemeProvider>
         <div className="flex min-h-screen items-center justify-center bg-background p-6 text-on-background">
-          <div className="w-full max-w-md rounded-xl bg-surface-container-low p-6 shadow-soft">
-            <h1 className="font-display text-xl text-on-surface">
-              Não foi possível iniciar o armazenamento
-            </h1>
-            <p className="mt-2 text-sm text-on-surface-variant">{dbError}</p>
+          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-outline-variant/40 bg-surface-container-low p-6 shadow-soft">
+            <div className="space-y-1.5">
+              <h1 className="font-display text-xl text-on-surface">
+                Não foi possível iniciar o armazenamento local
+              </h1>
+              <p className="text-sm leading-relaxed text-on-surface-variant">
+                {dbError.message}
+              </p>
+            </div>
+
+            {isQuota && (
+              <p className="rounded-xl bg-tint-coral/60 p-3 text-xs text-coral">
+                Libere espaço de armazenamento do navegador ou dispositivo e
+                clique em &ldquo;Tentar novamente&rdquo;. Seus dados existentes
+                não foram apagados.
+              </p>
+            )}
+
+            {recoveryNotice && (
+              <p
+                role="status"
+                className="rounded-xl bg-surface-container p-3 text-xs font-medium text-on-surface"
+              >
+                {recoveryNotice}
+              </p>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={recovering}
+                onClick={() => void initializeDb()}
+                className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-primary px-5 py-2 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container disabled:opacity-50"
+              >
+                Tentar novamente
+              </button>
+
+              {isCorrupted && (
+                <button
+                  type="button"
+                  disabled={recovering}
+                  onClick={() => void handleExportCorruptedRawDb()}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-surface-container px-4 py-2 text-xs font-semibold text-on-surface hover:bg-surface-container-high disabled:opacity-50"
+                >
+                  Baixar cópia bruta do banco
+                </button>
+              )}
+            </div>
+
+            {isCorrupted && (
+              <div className="space-y-3 border-t border-outline-variant/40 pt-4">
+                <p className="text-xs leading-relaxed text-on-surface-variant">
+                  Se você possui um arquivo de backup (.json) ou já salvou a
+                  cópia bruta acima, pode redefinir o armazenamento local para
+                  recomeçar e restaurar seu backup na tela inicial.
+                </p>
+                <label className="flex items-start gap-2 text-xs text-on-surface">
+                  <input
+                    type="checkbox"
+                    checked={confirmCorruptedReset}
+                    onChange={(e) => setConfirmCorruptedReset(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded accent-coral"
+                  />
+                  <span>
+                    Confirmo que desejo limpar o arquivo corrompido neste
+                    navegador para iniciar um novo banco local.
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  disabled={!confirmCorruptedReset || recovering}
+                  onClick={() => void handleConfirmedResetCorruptedDb()}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-full bg-tint-coral px-4 py-2 text-xs font-semibold text-coral disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {recovering
+                    ? 'Redefinindo...'
+                    : 'Redefinir armazenamento corrompido'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </ThemeProvider>
@@ -308,6 +449,21 @@ export function App() {
 
   return (
     <ThemeProvider>
+      {persistenceError && (
+        <div
+          role="alert"
+          className="sticky top-0 z-lock-modal flex flex-wrap items-center justify-between gap-2 border-b border-coral/30 bg-tint-coral px-4 py-2.5 text-xs font-semibold text-coral shadow-soft print:hidden"
+        >
+          <span>{persistenceError.message}</span>
+          <button
+            type="button"
+            onClick={() => db.clearPersistenceError()}
+            className="rounded-full bg-surface-container-lowest/80 px-3 py-1 text-[11px] font-semibold text-on-surface hover:bg-surface-container-lowest"
+          >
+            Entendi
+          </button>
+        </div>
+      )}
       <AppLockProvider>
         <AppLockGate routerBase={routerBase} />
       </AppLockProvider>
