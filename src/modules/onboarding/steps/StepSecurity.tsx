@@ -2,6 +2,8 @@ import { useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Fingerprint,
   Info,
   Lock,
@@ -10,6 +12,11 @@ import {
 import { useAppLock } from '../../../core/security/appLockProvider';
 import { isValidSixDigitPin } from '../../../core/security/appLockService';
 import type { Profile } from '../../profile/types';
+import {
+  ONBOARDING_BTN_GLASS_CLASS,
+  ONBOARDING_BTN_PRIMARY_CLASS,
+  OnboardingGlassCard,
+} from '../components/OnboardingShell';
 import { onboardingService } from '../onboardingService';
 
 interface Props {
@@ -37,6 +44,7 @@ export function StepSecurity({
 
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
+  const [showPins, setShowPins] = useState(false);
   const [savingPin, setSavingPin] = useState(false);
   const [togglingBio, setTogglingBio] = useState(false);
   const [finishing, setFinishing] = useState(false);
@@ -51,11 +59,11 @@ export function StepSecurity({
     setInfoMsg(null);
 
     if (!isValidSixDigitPin(pin)) {
-      setErrorMsg('Digite um PIN com exatamente 6 dígitos numéricos.');
+      setErrorMsg('Informe exatamente 6 dígitos numéricos para o PIN.');
       return;
     }
     if (pin !== confirmPin) {
-      setErrorMsg('A confirmação do PIN não coincide.');
+      setErrorMsg('Os dois PINs não coincidem. Verifique e tente novamente.');
       return;
     }
 
@@ -65,7 +73,7 @@ export function StepSecurity({
       setPin('');
       setConfirmPin('');
       setInfoMsg(
-        'PIN de 6 dígitos configurado com sucesso. Agora você pode ativar a biometria (opcional) ou abrir seu prontuário.'
+        'PIN configurado com sucesso. Você já pode concluir o cadastro.'
       );
     } catch (error) {
       setErrorMsg(
@@ -98,7 +106,7 @@ export function StepSecurity({
     setErrorMsg(null);
     if (!settings.hasPin) {
       setErrorMsg(
-        'Defina e salve seu PIN de 6 dígitos obrigatório antes de acessar o prontuário.'
+        'Salve seu PIN de 6 dígitos obrigatório antes de concluir o cadastro.'
       );
       return;
     }
@@ -121,54 +129,43 @@ export function StepSecurity({
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2.5">
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-tint-sage text-primary">
-          <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-        </span>
-        <div>
-          <h2 className="font-display text-lg text-on-surface">
-            {pinOnlyMode
-              ? 'Proteja seu prontuário com PIN obrigatório'
-              : 'Etapa 3: Segurança do prontuário'}
-          </h2>
-          <p className="text-xs text-on-surface-variant">
-            {pinOnlyMode
-              ? 'Seus dados clínicos já estão salvos. Defina um PIN de 6 dígitos para proteger o acesso nas próximas aberturas.'
-              : 'O PIN de 6 dígitos é obrigatório para concluir o cadastro e proteger o acesso ao seu prontuário.'}
-          </p>
+    <div className="flex flex-col gap-3.5">
+      {/* Título da etapa */}
+      <section className="flex items-center gap-3">
+        <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#C8A45D]/45 bg-[#F7FAF8]/90 text-[#0E6B4E]">
+          <ShieldCheck className="h-[18px] w-[18px]" aria-hidden="true" />
         </div>
-      </div>
+        <h1 className="font-display text-xl leading-snug font-semibold tracking-tight text-[#083D2D]">
+          {pinOnlyMode
+            ? 'Proteja seu prontuário com PIN'
+            : 'Etapa 3: Segurança do prontuário'}
+        </h1>
+      </section>
 
-      {/* Explicação transparente sobre proteção dos dados */}
-      <div className="space-y-2 rounded-2xl bg-tint-sage/60 p-4 text-xs text-on-surface shadow-soft">
-        <div className="flex items-center gap-2 font-semibold text-primary">
-          <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Como seus dados são protegidos</span>
+      {/* Cartão informativo Modern Glass esverdeado */}
+      <OnboardingGlassCard tinted className="flex flex-col gap-1.5 p-4">
+        <div className="flex items-center gap-2">
+          <Info
+            className="h-[18px] w-[18px] shrink-0 text-[#0E6B4E]"
+            aria-hidden="true"
+          />
+          <h2 className="text-sm font-semibold text-[#083D2D]">
+            Como seus dados são protegidos
+          </h2>
         </div>
-        <ul className="list-disc space-y-1 pl-4 text-on-surface-variant">
-          <li>
-            <strong>100% offline e local:</strong> seus dados ficam apenas neste
-            dispositivo, sem conta em nuvem ou envio a servidores externos.
-          </li>
-          <li>
-            <strong>PIN com proteção PBKDF2-SHA256:</strong> o PIN nunca é salvo
-            em texto claro e conta com bloqueio progressivo contra tentativas
-            incorretas.
-          </li>
-          <li>
-            <strong>Recuperação segura:</strong> em caso de esquecimento do PIN,
-            ele não pode ser redefinido sem apagar os dados bloqueados ou
-            restaurar um backup verificado (exigindo a senha AES-GCM quando o
-            backup for criptografado).
-          </li>
-        </ul>
-      </div>
+        <p className="text-sm leading-relaxed text-[#4A5C55]">
+          100% offline e local. Protegidos com PIN e recuperáveis via backup.
+        </p>
+        <p className="text-[11px] leading-relaxed text-[#6E7F78]">
+          O PIN é protegido com hash PBKDF2-SHA256 e bloqueio progressivo contra
+          tentativas incorretas, sem armazenamento em nuvem.
+        </p>
+      </OnboardingGlassCard>
 
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-xl bg-tint-coral px-3.5 py-2.5 text-xs font-medium text-coral"
+          className="rounded-[16px] border border-[#BA1A1A]/20 bg-[#FFDAD6]/80 px-4 py-2.5 text-xs font-medium text-[#93000A]"
         >
           {errorMsg}
         </div>
@@ -177,103 +174,128 @@ export function StepSecurity({
       {infoMsg && (
         <div
           role="status"
-          className="rounded-xl bg-tint-sage px-3.5 py-2.5 text-xs font-medium text-primary"
+          className="rounded-[16px] border border-[#147A53]/25 bg-[#EFF4F1] px-4 py-2.5 text-xs font-medium text-[#083D2D]"
         >
           {infoMsg}
         </div>
       )}
 
-      {/* Sub-etapa 1: Configurar PIN de 6 dígitos obrigatório */}
+      {/* Cartão de criação do PIN ou confirmação + biometria */}
       {!settings.hasPin ? (
-        <form
-          onSubmit={(e) => void handleSaveMandatoryPin(e)}
-          className="space-y-3.5 rounded-2xl bg-surface-container-low p-4 shadow-soft"
-        >
-          <div className="flex items-center gap-2 text-sm font-semibold text-on-surface">
-            <Lock className="h-4 w-4 text-primary" aria-hidden="true" />
-            <span>Crie seu PIN obrigatório de 6 dígitos</span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-on-surface">
-                PIN (6 números) *
-              </span>
-              <input
-                type="password"
-                inputMode="numeric"
-                autoComplete="new-password"
-                maxLength={6}
-                value={pin}
-                onChange={(e) =>
-                  setPin(e.target.value.replace(/\D/g, '').slice(0, 6))
-                }
-                placeholder="••••••"
-                className="w-full rounded-xl bg-background px-3.5 py-2.5 text-center font-mono text-base tracking-[0.35em] text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
-              />
-            </label>
-
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-on-surface">
-                Confirmar PIN *
-              </span>
-              <input
-                type="password"
-                inputMode="numeric"
-                autoComplete="new-password"
-                maxLength={6}
-                value={confirmPin}
-                onChange={(e) =>
-                  setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 6))
-                }
-                placeholder="••••••"
-                className="w-full rounded-xl bg-background px-3.5 py-2.5 text-center font-mono text-base tracking-[0.35em] text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
-              />
-            </label>
-          </div>
-
-          <button
-            type="submit"
-            disabled={savingPin || pin.length !== 6 || confirmPin.length !== 6}
-            className="min-h-[46px] w-full rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft hover:bg-primary-container disabled:opacity-50"
+        <OnboardingGlassCard className="p-4">
+          <form
+            onSubmit={(e) => void handleSaveMandatoryPin(e)}
+            className="flex flex-col gap-3.5"
           >
-            {savingPin ? 'Salvando PIN...' : 'Salvar PIN de 6 dígitos'}
-          </button>
-        </form>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Lock
+                  className="h-[18px] w-[18px] shrink-0 text-[#0E6B4E]"
+                  aria-hidden="true"
+                />
+                <h2 className="text-sm font-semibold text-[#083D2D]">
+                  Crie sua senha de 6 dígitos
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowPins((prev) => !prev)}
+                aria-label={showPins ? 'Ocultar senhas' : 'Mostrar senhas'}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#4A5C55] transition-colors hover:bg-[#F7FAF8] hover:text-[#083D2D]"
+              >
+                {showPins ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-[#083D2D]">
+                  Senha *
+                </span>
+                <input
+                  type={showPins ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoComplete="new-password"
+                  maxLength={6}
+                  value={pin}
+                  onChange={(e) => {
+                    setPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setErrorMsg(null);
+                  }}
+                  placeholder="••••••"
+                  className="min-h-[48px] w-full rounded-[16px] border border-[#DCE5DF] bg-[#F7FAF8]/85 px-3 text-center font-mono text-lg font-medium tracking-[0.25em] text-[#083D2D] placeholder:text-[#6E7F78] transition-colors duration-150 focus:border-[#005139] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#005139]/20"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-[#083D2D]">
+                  Confirmar senha *
+                </span>
+                <input
+                  type={showPins ? 'text' : 'password'}
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  autoComplete="new-password"
+                  maxLength={6}
+                  value={confirmPin}
+                  onChange={(e) => {
+                    setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    setErrorMsg(null);
+                  }}
+                  placeholder="••••••"
+                  className="min-h-[48px] w-full rounded-[16px] border border-[#DCE5DF] bg-[#F7FAF8]/85 px-3 text-center font-mono text-lg font-medium tracking-[0.25em] text-[#083D2D] placeholder:text-[#6E7F78] transition-colors duration-150 focus:border-[#005139] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#005139]/20"
+                />
+              </label>
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingPin}
+              className={`w-full ${ONBOARDING_BTN_PRIMARY_CLASS}`}
+            >
+              <span>{savingPin ? 'Salvando...' : 'Salvar'}</span>
+            </button>
+          </form>
+        </OnboardingGlassCard>
       ) : (
-        <div className="space-y-4">
-          {/* Confirmação de PIN ativo */}
-          <div className="flex items-center gap-3 rounded-2xl bg-surface-container-low p-4 shadow-soft">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-sage text-primary">
+        <div className="flex flex-col gap-3">
+          {/* Confirmação do PIN configurado */}
+          <OnboardingGlassCard className="flex items-center gap-3 p-4">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EFF4F1] text-[#147A53]">
               <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
             </span>
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-on-surface">
-                PIN de 6 dígitos configurado
+              <p className="text-sm font-semibold text-[#083D2D]">
+                PIN de 6 dígitos salvo
               </p>
-              <p className="text-xs text-on-surface-variant">
-                Seu prontuário pedirá este PIN nas próximas aberturas e sempre o
-                manterá como alternativa à biometria.
+              <p className="text-xs text-[#4A5C55]">
+                Seu prontuário está protegido e pronto para concluir.
               </p>
             </div>
-          </div>
+          </OnboardingGlassCard>
 
           {/* Biometria OPCIONAL (oferecida após o PIN) */}
-          <div className="space-y-3 rounded-2xl bg-surface-container-low p-4 shadow-soft">
+          <OnboardingGlassCard className="p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-tint-lavender text-secondary">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#C8A45D]/40 bg-[#F5EFE2]/70 text-[#0E6B4E]">
                   <Fingerprint className="h-5 w-5" aria-hidden="true" />
                 </span>
                 <div>
-                  <h3 className="text-sm font-semibold text-on-surface">
+                  <h3 className="text-sm font-semibold text-[#083D2D]">
                     Desbloqueio por biometria (opcional)
                   </h3>
-                  <p className="text-xs text-on-surface-variant">
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#4A5C55]">
                     {biometricAvailable
-                      ? 'Use sua digital ou reconhecimento facial para agilizar a abertura. O PIN de 6 dígitos continuará sempre disponível.'
+                      ? 'Use digital ou reconhecimento facial para agilizar a abertura. O PIN continuará sempre disponível.'
                       : (biometricUnavailableReason ??
-                        'Biometria nativa indisponível neste dispositivo. Você acessará com seu PIN de 6 dígitos.')}
+                        'Biometria nativa indisponível neste ambiente. O acesso será feito com seu PIN de 6 dígitos.')}
                   </p>
                 </div>
               </div>
@@ -283,16 +305,17 @@ export function StepSecurity({
                   type="button"
                   role="switch"
                   aria-checked={settings.biometricEnabled}
+                  aria-label="Ativar ou desativar biometria"
                   disabled={togglingBio}
                   onClick={() => void handleToggleBiometric()}
-                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors ${
+                  className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors duration-150 ${
                     settings.biometricEnabled
-                      ? 'bg-primary'
-                      : 'bg-surface-container-highest'
+                      ? 'bg-[#005139]'
+                      : 'bg-[#DCE5DF]'
                   }`}
                 >
                   <span
-                    className={`inline-block h-5 w-5 transform rounded-full bg-background shadow-soft transition-transform ${
+                    className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform duration-150 ${
                       settings.biometricEnabled
                         ? 'translate-x-6'
                         : 'translate-x-1'
@@ -301,17 +324,18 @@ export function StepSecurity({
                 </button>
               )}
             </div>
-          </div>
+          </OnboardingGlassCard>
         </div>
       )}
 
-      <div className="flex gap-2 pt-1">
+      {/* Ações da etapa */}
+      <div className="flex items-center gap-2.5 pt-1">
         {!pinOnlyMode && onBack && (
           <button
             type="button"
             disabled={finishing || savingPin}
             onClick={onBack}
-            className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-full bg-surface-container-low px-4 py-2.5 text-xs font-semibold text-on-surface hover:bg-surface-container"
+            className={`shrink-0 min-h-[48px] ${ONBOARDING_BTN_GLASS_CLASS}`}
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             <span>Voltar</span>
@@ -322,14 +346,10 @@ export function StepSecurity({
           type="button"
           disabled={!settings.hasPin || finishing || savingPin}
           onClick={() => void handleFinishOnboarding()}
-          className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-soft hover:bg-primary-container disabled:cursor-not-allowed disabled:opacity-45"
+          className={`flex-1 ${ONBOARDING_BTN_PRIMARY_CLASS}`}
         >
-          <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-          <span>
-            {finishing
-              ? 'Abrindo prontuário...'
-              : 'Concluir e acessar meu prontuário'}
-          </span>
+          <ShieldCheck className="h-[18px] w-[18px]" aria-hidden="true" />
+          <span>{finishing ? 'Concluindo...' : 'Concluir'}</span>
         </button>
       </div>
     </div>

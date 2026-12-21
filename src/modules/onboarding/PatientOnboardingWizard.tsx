@@ -1,6 +1,10 @@
 import { useState } from 'react';
-import { Check, HeartPulse } from 'lucide-react';
+import { Check } from 'lucide-react';
 import type { OnboardingStep, Profile } from '../profile/types';
+import {
+  BrandWordmark,
+  OnboardingCanvas,
+} from './components/OnboardingShell';
 import { StepClinicalInfo } from './steps/StepClinicalInfo';
 import { StepIdentification } from './steps/StepIdentification';
 import { StepSecurity } from './steps/StepSecurity';
@@ -34,56 +38,66 @@ export function PatientOnboardingWizard({
   const currentIdx = WIZARD_STEPS.findIndex((s) => s.key === step);
 
   return (
-    <div className="ms-app-canvas min-h-screen px-5 pt-[calc(1.5rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] text-on-background">
-      <div className="mx-auto max-w-lg space-y-5">
-        <header className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary">
-              <HeartPulse className="h-4 w-4" aria-hidden="true" />
-              <span>Minha Saúde • Prontuário</span>
-            </div>
+    <OnboardingCanvas>
+      <div className="flex w-full flex-col gap-3.5">
+        {/* Cabeçalho tipográfico minimalista */}
+        <header className="flex w-full items-center justify-between gap-2">
+          <BrandWordmark variant="compact" />
 
-            {onCancelToWelcome && !pinOnlyMode && (
-              <button
-                type="button"
-                onClick={onCancelToWelcome}
-                className="text-xs font-medium text-on-surface-variant hover:text-on-surface"
-              >
-                Voltar ao início
-              </button>
-            )}
-          </div>
-
-          {!pinOnlyMode && (
-            <nav aria-label="Etapas do cadastro inicial">
-              <ol className="grid grid-cols-3 gap-2">
-                {WIZARD_STEPS.map((item, idx) => {
-                  const isDone = idx < currentIdx;
-                  const isActive = idx === currentIdx;
-                  return (
-                    <li
-                      key={item.key}
-                      className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-semibold transition-colors ${
-                        isActive
-                          ? 'bg-primary text-primary-foreground shadow-soft'
-                          : isDone
-                            ? 'bg-tint-sage text-primary'
-                            : 'bg-surface-container-low text-on-surface-variant'
-                      }`}
-                    >
-                      {isDone && (
-                        <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      )}
-                      <span className="truncate">{item.shortLabel}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-            </nav>
+          {onCancelToWelcome && !pinOnlyMode && (
+            <button
+              type="button"
+              onClick={onCancelToWelcome}
+              className="inline-flex min-h-[36px] items-center rounded-full px-3 text-xs font-semibold text-[#4A5C55] transition-colors duration-150 hover:bg-[#F7FAF8] hover:text-[#083D2D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005139]"
+            >
+              Voltar ao início
+            </button>
           )}
         </header>
 
-        <main>
+        {/* Stepper horizontal em 3 pills */}
+        {!pinOnlyMode && (
+          <nav aria-label="Etapas do cadastro inicial" className="w-full">
+            <ol className="flex w-full items-center gap-1.5">
+              {WIZARD_STEPS.map((item, idx) => {
+                const isDone = idx < currentIdx;
+                const isActive = idx === currentIdx;
+                const widthClass = idx === 0 ? 'shrink-0' : 'flex-1 min-w-0';
+                return (
+                  <li key={item.key} className={widthClass}>
+                    {isDone ? (
+                      <button
+                        type="button"
+                        onClick={() => setStep(item.key)}
+                        className="inline-flex min-h-[36px] w-full items-center justify-center gap-1 rounded-full border border-[#C8A45D]/55 bg-[#F7FAF8]/90 px-2.5 text-[11px] font-semibold text-[#083D2D] transition-colors duration-150 hover:bg-[#EFF4F1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005139]"
+                      >
+                        <Check
+                          className="h-3.5 w-3.5 shrink-0 text-[#0E6B4E]"
+                          aria-hidden="true"
+                        />
+                        <span className="whitespace-nowrap">{item.shortLabel}</span>
+                      </button>
+                    ) : (
+                      <span
+                        aria-current={isActive ? 'step' : undefined}
+                        className={`inline-flex min-h-[36px] w-full items-center justify-center rounded-full px-2.5 text-[11px] font-semibold transition-all duration-150 ${
+                          isActive
+                            ? 'bg-[#005139] text-white shadow-sm'
+                            : 'border border-[#DCE5DF]/80 bg-white/65 text-[#4A5C55] backdrop-blur-md'
+                        }`}
+                      >
+                        <span className="whitespace-nowrap">{item.shortLabel}</span>
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+        )}
+
+        {/* Conteúdo da etapa ativa */}
+        <main className="w-full pt-1">
           {step === 'identificacao' && (
             <StepIdentification
               profile={profile}
@@ -120,6 +134,6 @@ export function PatientOnboardingWizard({
           )}
         </main>
       </div>
-    </div>
+    </OnboardingCanvas>
   );
 }

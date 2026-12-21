@@ -8,7 +8,7 @@ import {
   Phone,
   Plus,
   Stethoscope,
-  Trash2,
+  X,
 } from 'lucide-react';
 import { clinicalRepository } from '../../clinical/repository';
 import {
@@ -24,6 +24,12 @@ import {
   type MedicalHistoryEventType,
 } from '../../clinical/types';
 import type { Profile } from '../../profile/types';
+import {
+  ONBOARDING_BTN_GLASS_CLASS,
+  ONBOARDING_BTN_PRIMARY_CLASS,
+  ONBOARDING_COMPACT_FIELD_CLASS,
+  OnboardingGlassCard,
+} from '../components/OnboardingShell';
 import { onboardingService } from '../onboardingService';
 
 interface Props {
@@ -50,7 +56,7 @@ export function StepClinicalInfo({
   const [conditions, setConditions] = useState<ClinicalCondition[]>([]);
   const [historyEvents, setHistoryEvents] = useState<MedicalHistoryEvent[]>([]);
 
-  // Campos rápidos — Alergia / Reação adversa
+  // Card 1 — Alergia / Reação adversa
   const [allergySubstance, setAllergySubstance] = useState('');
   const [allergyCategory, setAllergyCategory] =
     useState<AllergyCategory>('medicamentosa');
@@ -59,18 +65,18 @@ export function StepClinicalInfo({
   const [allergyReaction, setAllergyReaction] = useState('');
   const [addingAllergy, setAddingAllergy] = useState(false);
 
-  // Campos rápidos — Condição / Diagnóstico
+  // Card 2 — Condição / Diagnóstico
   const [condName, setCondName] = useState('');
   const [condStatus, setCondStatus] = useState<ConditionStatus>('ativa');
   const [addingCond, setAddingCond] = useState(false);
 
-  // Campos rápidos — Cirurgia / Internação
+  // Card 3 — Cirurgia / Internação
   const [histType, setHistType] = useState<MedicalHistoryEventType>('cirurgia');
   const [histTitle, setHistTitle] = useState('');
   const [histDate, setHistDate] = useState('');
   const [addingHist, setAddingHist] = useState(false);
 
-  // Contato de emergência
+  // Card 4 — Contato de emergência
   const [emergencyName, setEmergencyName] = useState('');
   const [emergencyRelation, setEmergencyRelation] = useState('');
   const [emergencyPhone, setEmergencyPhone] = useState('');
@@ -229,65 +235,76 @@ export function StepClinicalInfo({
 
   if (loading) {
     return (
-      <div className="rounded-2xl bg-surface-container-low p-6 text-center text-xs text-on-surface-variant shadow-soft">
+      <OnboardingGlassCard className="p-6 text-center text-xs text-[#4A5C55]">
         Carregando informações clínicas...
-      </div>
+      </OnboardingGlassCard>
     );
   }
 
+  const cardAddBtnClass =
+    'inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-full border border-[#DCE5DF] bg-[#F7FAF8] px-3 text-xs font-semibold text-[#0E6B4E] transition-colors duration-150 hover:bg-[#EFF4F1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005139] disabled:opacity-45';
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-2.5">
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-tint-lavender text-secondary">
-          <Stethoscope className="h-4 w-4" aria-hidden="true" />
-        </span>
-        <div>
-          <h2 className="font-display text-lg text-on-surface">
-            Etapa 2: Informações clínicas iniciais
-          </h2>
-          <p className="text-xs text-on-surface-variant">
-            Todos os itens abaixo são opcionais. Se não souber algum dado, pode
-            avançar e completar depois na Ficha Clínica.
-          </p>
+    <div className="flex flex-col gap-3">
+      {/* Título da etapa */}
+      <section className="flex items-center gap-3">
+        <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#C8A45D]/45 bg-[#F7FAF8]/90 text-[#0E6B4E]">
+          <Stethoscope className="h-[18px] w-[18px]" aria-hidden="true" />
         </div>
-      </div>
+        <h1 className="font-display text-xl leading-snug font-semibold tracking-tight text-[#083D2D]">
+          Etapa 2: Informações Clínicas Iniciais
+        </h1>
+      </section>
 
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-xl bg-tint-coral px-3.5 py-2.5 text-xs font-medium text-coral"
+          className="rounded-[16px] border border-[#BA1A1A]/20 bg-[#FFDAD6]/80 px-4 py-2.5 text-xs font-medium text-[#93000A]"
         >
           {errorMsg}
         </div>
       )}
 
-      {/* 1. Alergias e reações adversas */}
-      <section className="space-y-3 rounded-2xl bg-surface-container-low p-4 shadow-soft">
-        <div className="flex items-center gap-2">
-          <AlertTriangle
-            className="h-4 w-4 text-coral"
-            aria-hidden="true"
-          />
-          <h3 className="text-sm font-semibold text-on-surface">
-            Alergias e reações adversas ({allergies.length})
-          </h3>
+      {/* Cartão 1: Alergias e reações adversas */}
+      <OnboardingGlassCard className="flex flex-col gap-2.5 p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertTriangle
+              className="h-[18px] w-[18px] shrink-0 text-[#A66E14]"
+              aria-hidden="true"
+            />
+            <h2 className="text-[13px] leading-snug font-semibold text-[#083D2D]">
+              Alergias e reações adversas
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={addingAllergy || !allergySubstance.trim()}
+            onClick={() => void handleAddAllergy()}
+            className={cardAddBtnClass}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{addingAllergy ? 'Salvando...' : 'Adicionar'}</span>
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <input
-            type="text"
-            value={allergySubstance}
-            onChange={(e) => setAllergySubstance(e.target.value)}
-            placeholder="Substância (ex.: Dipirona, Penicilina, Camarão)"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
-          />
+        <input
+          type="text"
+          value={allergySubstance}
+          onChange={(e) => setAllergySubstance(e.target.value)}
+          placeholder="Substância (ex.: Dipirona, Penicilina)"
+          aria-label="Substância da alergia ou reação"
+          className={ONBOARDING_COMPACT_FIELD_CLASS}
+        />
+
+        <div className="grid grid-cols-2 gap-2">
           <select
             value={allergyCategory}
             onChange={(e) =>
               setAllergyCategory(e.target.value as AllergyCategory)
             }
-            aria-label="Categoria da alergia ou reação"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+            aria-label="Tipo de alergia"
+            className={ONBOARDING_COMPACT_FIELD_CLASS}
           >
             {(Object.keys(ALLERGY_CATEGORY_META) as AllergyCategory[]).map(
               (cat) => (
@@ -303,90 +320,91 @@ export function StepClinicalInfo({
               setAllergySeverity(e.target.value as AllergySeverity)
             }
             aria-label="Gravidade da alergia"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+            className={ONBOARDING_COMPACT_FIELD_CLASS}
           >
             {(Object.keys(ALLERGY_SEVERITY_META) as AllergySeverity[]).map(
               (sev) => (
                 <option key={sev} value={sev}>
-                  Gravidade: {ALLERGY_SEVERITY_META[sev].label}
+                  {ALLERGY_SEVERITY_META[sev].label}
                 </option>
               )
             )}
           </select>
-          <input
-            type="text"
-            value={allergyReaction}
-            onChange={(e) => setAllergyReaction(e.target.value)}
-            placeholder="Sintoma ou reação (opcional)"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
-          />
         </div>
 
-        <button
-          type="button"
-          disabled={addingAllergy || !allergySubstance.trim()}
-          onClick={() => void handleAddAllergy()}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-tint-sage px-3.5 py-1.5 text-xs font-semibold text-primary disabled:opacity-45"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{addingAllergy ? 'Adicionando...' : 'Adicionar alergia'}</span>
-        </button>
+        <input
+          type="text"
+          value={allergyReaction}
+          onChange={(e) => setAllergyReaction(e.target.value)}
+          placeholder="Sintoma ou reação (opcional)"
+          aria-label="Sintoma ou reação apresentada"
+          className={ONBOARDING_COMPACT_FIELD_CLASS}
+        />
 
         {allergies.length > 0 && (
-          <ul className="space-y-1.5 pt-1">
+          <ul className="flex flex-wrap gap-1.5 pt-0.5">
             {allergies.map((item) => (
               <li
                 key={item.id}
-                className="flex items-center justify-between gap-2 rounded-xl bg-background px-3 py-2 text-xs"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE5DF] bg-[#EFF4F1] px-2.5 py-1 text-xs font-medium text-[#083D2D]"
               >
-                <div className="min-w-0">
-                  <span className="font-semibold text-on-surface">
-                    {item.substance}
-                  </span>{' '}
-                  <span className="text-on-surface-variant">
-                    ({ALLERGY_CATEGORY_META[item.category].label} •{' '}
-                    {ALLERGY_SEVERITY_META[item.severity].label})
+                <span>
+                  {item.substance}
+                  <span className="ml-1 text-[11px] text-[#4A5C55]">
+                    ({ALLERGY_SEVERITY_META[item.severity].label})
                   </span>
-                </div>
+                </span>
                 <button
                   type="button"
                   onClick={() => void handleRemoveAllergy(item.id)}
                   aria-label={`Remover ${item.substance}`}
-                  className="p-1 text-on-surface-variant hover:text-coral"
+                  className="rounded-full p-0.5 text-[#4A5C55] transition-colors hover:text-[#BA1A1A]"
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <X className="h-3 w-3" aria-hidden="true" />
                 </button>
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </OnboardingGlassCard>
 
-      {/* 2. Condições de saúde e diagnósticos */}
-      <section className="space-y-3 rounded-2xl bg-surface-container-low p-4 shadow-soft">
-        <div className="flex items-center gap-2">
-          <HeartPulse
-            className="h-4 w-4 text-primary"
-            aria-hidden="true"
-          />
-          <h3 className="text-sm font-semibold text-on-surface">
-            Condições de saúde e diagnósticos ({conditions.length})
-          </h3>
+      {/* Cartão 2: Diagnósticos e condições de saúde */}
+      <OnboardingGlassCard className="flex flex-col gap-2.5 p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <HeartPulse
+              className="h-[18px] w-[18px] shrink-0 text-[#0E6B4E]"
+              aria-hidden="true"
+            />
+            <h2 className="truncate text-sm font-semibold text-[#083D2D]">
+              Diagnósticos e condições
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={addingCond || !condName.trim()}
+            onClick={() => void handleAddCondition()}
+            className={cardAddBtnClass}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{addingCond ? 'Salvando...' : 'Adicionar'}</span>
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-3 gap-2">
           <input
             type="text"
             value={condName}
             onChange={(e) => setCondName(e.target.value)}
-            placeholder="Ex.: Hipertensão, Asma, Diabetes"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40 sm:col-span-2"
+            placeholder="Ex.: Hipertensão, Asma"
+            aria-label="Nome do diagnóstico ou condição"
+            className={`col-span-2 ${ONBOARDING_COMPACT_FIELD_CLASS}`}
           />
           <select
             value={condStatus}
             onChange={(e) => setCondStatus(e.target.value as ConditionStatus)}
-            aria-label="Situação da condição"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+            aria-label="Estado da condição"
+            className={ONBOARDING_COMPACT_FIELD_CLASS}
           >
             {(Object.keys(CONDITION_STATUS_META) as ConditionStatus[]).map(
               (st) => (
@@ -398,65 +416,64 @@ export function StepClinicalInfo({
           </select>
         </div>
 
-        <button
-          type="button"
-          disabled={addingCond || !condName.trim()}
-          onClick={() => void handleAddCondition()}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-tint-sage px-3.5 py-1.5 text-xs font-semibold text-primary disabled:opacity-45"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{addingCond ? 'Adicionando...' : 'Adicionar condição'}</span>
-        </button>
-
         {conditions.length > 0 && (
-          <ul className="space-y-1.5 pt-1">
+          <ul className="flex flex-wrap gap-1.5 pt-0.5">
             {conditions.map((item) => (
               <li
                 key={item.id}
-                className="flex items-center justify-between gap-2 rounded-xl bg-background px-3 py-2 text-xs"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE5DF] bg-[#EFF4F1] px-2.5 py-1 text-xs font-medium text-[#083D2D]"
               >
-                <div className="min-w-0">
-                  <span className="font-semibold text-on-surface">
-                    {item.name}
-                  </span>{' '}
-                  <span className="text-on-surface-variant">
+                <span>
+                  {item.name}
+                  <span className="ml-1 text-[11px] text-[#4A5C55]">
                     ({CONDITION_STATUS_META[item.status].label})
                   </span>
-                </div>
+                </span>
                 <button
                   type="button"
                   onClick={() => void handleRemoveCondition(item.id)}
                   aria-label={`Remover ${item.name}`}
-                  className="p-1 text-on-surface-variant hover:text-coral"
+                  className="rounded-full p-0.5 text-[#4A5C55] transition-colors hover:text-[#BA1A1A]"
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <X className="h-3 w-3" aria-hidden="true" />
                 </button>
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </OnboardingGlassCard>
 
-      {/* 3. Histórico de cirurgias e internações */}
-      <section className="space-y-3 rounded-2xl bg-surface-container-low p-4 shadow-soft">
-        <div className="flex items-center gap-2">
-          <Building2
-            className="h-4 w-4 text-tertiary"
-            aria-hidden="true"
-          />
-          <h3 className="text-sm font-semibold text-on-surface">
-            Cirurgias e internações anteriores ({historyEvents.length})
-          </h3>
+      {/* Cartão 3: Cirurgias e internações */}
+      <OnboardingGlassCard className="flex flex-col gap-2.5 p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Building2
+              className="h-[18px] w-[18px] shrink-0 text-[#0E6B4E]"
+              aria-hidden="true"
+            />
+            <h2 className="truncate text-sm font-semibold text-[#083D2D]">
+              Cirurgias e internações
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={addingHist || !histTitle.trim()}
+            onClick={() => void handleAddHistory()}
+            className={cardAddBtnClass}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{addingHist ? 'Salvando...' : 'Adicionar'}</span>
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-2">
           <select
             value={histType}
             onChange={(e) =>
               setHistType(e.target.value as MedicalHistoryEventType)
             }
-            aria-label="Tipo de evento médico"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+            aria-label="Tipo de ocorrência médica"
+            className={ONBOARDING_COMPACT_FIELD_CLASS}
           >
             {HISTORY_QUICK_TYPES.map((opt) => (
               <option key={opt.value} value={opt.value}>
@@ -465,133 +482,122 @@ export function StepClinicalInfo({
             ))}
           </select>
           <input
-            type="text"
-            value={histTitle}
-            onChange={(e) => setHistTitle(e.target.value)}
-            placeholder="Ex.: Apendicectomia, Internação pneumonia"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40 sm:col-span-2"
-          />
-          <input
             type="date"
             value={histDate}
             onChange={(e) => setHistDate(e.target.value)}
-            aria-label="Data aproximada (opcional)"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+            aria-label="Data da ocorrência (opcional)"
+            className={ONBOARDING_COMPACT_FIELD_CLASS}
           />
         </div>
 
-        <button
-          type="button"
-          disabled={addingHist || !histTitle.trim()}
-          onClick={() => void handleAddHistory()}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-tint-sage px-3.5 py-1.5 text-xs font-semibold text-primary disabled:opacity-45"
-        >
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{addingHist ? 'Adicionando...' : 'Adicionar ocorrência'}</span>
-        </button>
+        <input
+          type="text"
+          value={histTitle}
+          onChange={(e) => setHistTitle(e.target.value)}
+          placeholder="Descrição (ex.: Apendicectomia)"
+          aria-label="Descrição da cirurgia ou internação"
+          className={ONBOARDING_COMPACT_FIELD_CLASS}
+        />
 
         {historyEvents.length > 0 && (
-          <ul className="space-y-1.5 pt-1">
+          <ul className="flex flex-wrap gap-1.5 pt-0.5">
             {historyEvents.map((item) => (
               <li
                 key={item.id}
-                className="flex items-center justify-between gap-2 rounded-xl bg-background px-3 py-2 text-xs"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE5DF] bg-[#EFF4F1] px-2.5 py-1 text-xs font-medium text-[#083D2D]"
               >
-                <div className="min-w-0">
-                  <span className="font-semibold text-on-surface">
-                    {item.title}
-                  </span>
-                  {item.start_date && (
-                    <span className="text-on-surface-variant">
-                      {' '}
+                <span>
+                  {item.title}
+                  {item.start_date ? (
+                    <span className="ml-1 font-mono text-[11px] text-[#4A5C55]">
                       • {item.start_date}
                     </span>
-                  )}
-                </div>
+                  ) : null}
+                </span>
                 <button
                   type="button"
                   onClick={() => void handleRemoveHistory(item.id)}
                   aria-label={`Remover ${item.title}`}
-                  className="p-1 text-on-surface-variant hover:text-coral"
+                  className="rounded-full p-0.5 text-[#4A5C55] transition-colors hover:text-[#BA1A1A]"
                 >
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <X className="h-3 w-3" aria-hidden="true" />
                 </button>
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </OnboardingGlassCard>
 
-      {/* 4. Contato de emergência */}
-      <section className="space-y-3 rounded-2xl bg-surface-container-low p-4 shadow-soft">
+      {/* Cartão 4: Contato de emergência */}
+      <OnboardingGlassCard className="flex flex-col gap-2.5 p-3.5">
         <div className="flex items-center gap-2">
-          <Phone className="h-4 w-4 text-primary" aria-hidden="true" />
-          <h3 className="text-sm font-semibold text-on-surface">
-            Contato de emergência (opcional)
-          </h3>
+          <Phone
+            className="h-[18px] w-[18px] shrink-0 text-[#0E6B4E]"
+            aria-hidden="true"
+          />
+          <h2 className="text-sm font-semibold text-[#083D2D]">
+            Contato de emergência
+          </h2>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <input
-            type="text"
-            value={emergencyName}
-            onChange={(e) => setEmergencyName(e.target.value)}
-            placeholder="Nome do contato"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
-          />
+        <input
+          type="text"
+          value={emergencyName}
+          onChange={(e) => setEmergencyName(e.target.value)}
+          placeholder="Nome do contato"
+          aria-label="Nome do contato de emergência"
+          className={ONBOARDING_COMPACT_FIELD_CLASS}
+        />
+
+        <div className="grid grid-cols-2 gap-2">
           <input
             type="text"
             value={emergencyRelation}
             onChange={(e) => setEmergencyRelation(e.target.value)}
-            placeholder="Vínculo (ex.: Mãe, Cônjuge)"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+            placeholder="Vínculo (ex.: Mãe)"
+            aria-label="Vínculo do contato de emergência"
+            className={ONBOARDING_COMPACT_FIELD_CLASS}
           />
           <input
             type="tel"
             value={emergencyPhone}
             onChange={(e) => setEmergencyPhone(e.target.value)}
             placeholder="Telefone"
-            className="w-full rounded-xl bg-background px-3 py-2 text-xs text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+            aria-label="Telefone do contato de emergência"
+            className={ONBOARDING_COMPACT_FIELD_CLASS}
           />
         </div>
-      </section>
+      </OnboardingGlassCard>
 
-      <div className="space-y-2.5 pt-1">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            disabled={savingStep !== null}
-            onClick={onBack}
-            className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-full bg-surface-container-low px-4 py-2.5 text-xs font-semibold text-on-surface hover:bg-surface-container"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Voltar</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={savingStep !== null}
-            onClick={() => void handleFinishStep(false)}
-            className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-soft hover:bg-primary-container disabled:opacity-50"
-          >
-            <span>
-              {savingStep === 'full'
-                ? 'Salvando...'
-                : 'Continuar para segurança'}
-            </span>
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+      {/* Ações da etapa */}
+      <div className="flex items-center justify-between gap-2 pt-1">
+        <button
+          type="button"
+          disabled={savingStep !== null}
+          onClick={onBack}
+          className={`shrink-0 ${ONBOARDING_BTN_GLASS_CLASS}`}
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          <span>Voltar</span>
+        </button>
 
         <button
           type="button"
           disabled={savingStep !== null}
           onClick={() => void handleFinishStep(true)}
-          className="min-h-[44px] w-full rounded-full bg-surface-container-low px-4 py-2 text-xs font-semibold text-on-surface-variant hover:bg-surface-container disabled:opacity-50"
+          className={`shrink-0 ${ONBOARDING_BTN_GLASS_CLASS}`}
         >
-          {savingStep === 'partial'
-            ? 'Salvando...'
-            : 'Salvar parcialmente e completar informações clínicas depois'}
+          <span>{savingStep === 'partial' ? 'Salvando...' : 'Pular'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={savingStep !== null}
+          onClick={() => void handleFinishStep(false)}
+          className={`shrink-0 ${ONBOARDING_BTN_PRIMARY_CLASS}`}
+        >
+          <span>{savingStep === 'full' ? 'Salvando...' : 'Continuar'}</span>
+          <ArrowRight className="h-[18px] w-[18px]" aria-hidden="true" />
         </button>
       </div>
     </div>

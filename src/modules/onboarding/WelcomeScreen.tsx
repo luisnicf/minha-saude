@@ -2,13 +2,19 @@ import { useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
-  HeartPulse,
   ShieldCheck,
   Smartphone,
   Upload,
   UserCheck,
-  UserPlus,
 } from 'lucide-react';
+import {
+  AuthorialEcgPulse,
+  BrandWordmark,
+  ONBOARDING_BTN_GLASS_CLASS,
+  ONBOARDING_BTN_PRIMARY_CLASS,
+  OnboardingCanvas,
+  OnboardingGlassCard,
+} from './components/OnboardingShell';
 import { onboardingService } from './onboardingService';
 import type { DeviceOnboardingState, LocalProfileSummary } from './types';
 
@@ -73,153 +79,127 @@ export function WelcomeScreen({
   );
 
   return (
-    <div className="ms-app-canvas flex min-h-screen flex-col items-center justify-center px-5 pt-[calc(2rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] text-on-background">
-      <div className="w-full max-w-md space-y-6">
-        {/* Identidade visual Soft Wellness */}
-        <header className="space-y-3 text-center">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-tint-sage text-primary shadow-soft">
-            <HeartPulse className="h-8 w-8" aria-hidden="true" />
-          </div>
+    <OnboardingCanvas centered>
+      {/* Marca tipográfica minimalista com linha champagne */}
+      <header className="mb-6 flex w-full flex-col items-center">
+        <BrandWordmark variant="hero" />
+      </header>
 
-          <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold uppercase tracking-widest text-primary">
-              Minha Saúde • Prontuário Pessoal
-            </p>
-            <h1 className="font-display text-2xl text-on-surface">
-              {isLegacyMigration
-                ? 'Seus dados estão seguros aqui'
-                : 'Bem-vindo ao seu prontuário pessoal'}
-            </h1>
-            <p className="text-sm text-on-surface-variant">
-              {isLegacyMigration
-                ? 'Encontramos registros já salvos neste dispositivo. Vamos concluir a identificação do seu prontuário e a proteção por PIN sem perder nenhum dado.'
-                : 'Organize identificação clínica, alergias, medicamentos, consultas e exames em um prontuário privado, 100% offline e protegido no seu aparelho.'}
-            </p>
-          </div>
-        </header>
+      <main className="flex w-full flex-col items-center gap-5">
+        {/* Apresentação editorial + Pulso ECG minimalista */}
+        <section className="flex w-full max-w-[320px] flex-col items-center gap-2 text-center">
+          <h1 className="font-display text-[28px] leading-[34px] font-semibold tracking-tight text-[#083D2D] text-balance">
+            {isLegacyMigration
+              ? 'Seus dados estão seguros aqui.'
+              : 'Seu cuidado começa por aqui.'}
+          </h1>
+          <p className="text-[15px] leading-relaxed text-[#4A5C55]">
+            {isLegacyMigration
+              ? 'Encontramos seus registros neste aparelho. Conclua a identificação e o PIN sem perder nenhum dado.'
+              : 'Seu prontuário pessoal, seus exames e sua evolução reunidos em um só lugar.'}
+          </p>
+          <AuthorialEcgPulse />
+        </section>
 
         {isLegacyMigration && (
-          <div className="rounded-2xl bg-tint-sage/70 p-4 text-xs text-on-surface shadow-soft">
+          <OnboardingGlassCard tinted className="p-3.5 text-xs">
             <div className="flex items-start gap-2.5">
               <CheckCircle2
-                className="mt-0.5 h-4 w-4 shrink-0 text-primary"
+                className="mt-0.5 h-4 w-4 shrink-0 text-[#0E6B4E]"
                 aria-hidden="true"
               />
-              <div className="space-y-1">
-                <p className="font-semibold">
-                  Migração segura preservando 100% do seu histórico
-                </p>
-                <p className="text-on-surface-variant">
-                  Seus medicamentos, exames, consultas, anexos, observações e
-                  perfis ({state.profiles.length}) foram mantidos com os mesmos
-                  identificadores.
-                </p>
-              </div>
+              <p className="leading-relaxed text-[#4A5C55]">
+                <strong className="text-[#083D2D]">Migração segura:</strong>{' '}
+                seus {state.profiles.length} perfil(is), medicamentos, exames e
+                consultas foram preservados integralmente.
+              </p>
             </div>
-          </div>
+          </OnboardingGlassCard>
         )}
 
         {errorMsg && (
           <div
             role="alert"
-            className="rounded-xl bg-tint-coral px-4 py-3 text-xs font-medium text-coral"
+            className="w-full rounded-[16px] border border-[#BA1A1A]/20 bg-[#FFDAD6]/75 px-4 py-3 text-xs font-medium text-[#93000A]"
           >
             {errorMsg}
           </div>
         )}
 
-        {/* Ações principais */}
-        <section className="space-y-3" aria-label="Opções de início">
-          <button
-            type="button"
-            onClick={onStartNewRecord}
-            className="flex min-h-[54px] w-full items-center justify-between gap-3 rounded-2xl bg-primary px-5 py-3.5 text-left text-primary-foreground shadow-soft transition-colors hover:bg-primary-container"
-          >
-            <span className="flex items-center gap-3">
-              <UserPlus className="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span>
-                <span className="block text-sm font-semibold">
-                  {isLegacyMigration
-                    ? 'Configurar meu prontuário agora'
-                    : 'Criar meu prontuário'}
-                </span>
-                <span className="block text-[11px] opacity-85">
-                  {isLegacyMigration
-                    ? 'Identificação, dados clínicos opcionais e PIN de 6 dígitos'
-                    : 'Cadastro guiado em 3 etapas rápidas'}
-                </span>
-              </span>
-            </span>
-            <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-          </button>
+        {/* Cartão Modern Glass de Início */}
+        <OnboardingGlassCard ariaLabel="Opções de início" className="p-4">
+          <div className="flex flex-col gap-3">
+            <div className="space-y-0.5">
+              <h2 className="text-sm font-semibold text-[#083D2D]">
+                {isLegacyMigration
+                  ? 'Configurar meu prontuário'
+                  : 'Comece seu prontuário pessoal'}
+              </h2>
+              <p className="text-xs text-[#4A5C55]">
+                Escolha como deseja iniciar
+              </p>
+            </div>
 
-          <button
-            type="button"
-            onClick={onOpenRestoreBackup}
-            className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl bg-surface-container-low px-5 py-3.5 text-left text-on-surface shadow-soft transition-colors hover:bg-surface-container"
-          >
-            <span className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onStartNewRecord}
+              className={`w-full ${ONBOARDING_BTN_PRIMARY_CLASS}`}
+            >
+              <span>
+                {isLegacyMigration
+                  ? 'Configurar em 3 etapas'
+                  : 'Criar meu prontuário'}
+              </span>
+              <ArrowRight className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenRestoreBackup}
+              className={`w-full ${ONBOARDING_BTN_GLASS_CLASS}`}
+            >
               <Upload
-                className="h-5 w-5 shrink-0 text-primary"
+                className="h-4 w-4 text-[#005139]"
                 aria-hidden="true"
               />
-              <span>
-                <span className="block text-sm font-semibold">
-                  Restaurar backup
-                </span>
-                <span className="block text-[11px] text-on-surface-variant">
-                  Importar arquivo JSON ou criptografado (AES-GCM)
-                </span>
-              </span>
-            </span>
-            <ArrowRight
-              className="h-4 w-4 shrink-0 text-on-surface-variant"
-              aria-hidden="true"
-            />
-          </button>
+              <span>Restaurar backup</span>
+            </button>
 
-          <button
-            type="button"
-            disabled={checkingLocal}
-            onClick={() => void handleCheckExistingOnDevice()}
-            className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-2xl bg-surface-container-low px-5 py-3.5 text-left text-on-surface shadow-soft transition-colors hover:bg-surface-container disabled:opacity-60"
-          >
-            <span className="flex items-center gap-3">
-              <UserCheck
-                className="h-5 w-5 shrink-0 text-secondary"
-                aria-hidden="true"
-              />
+            <button
+              type="button"
+              disabled={checkingLocal}
+              onClick={() => void handleCheckExistingOnDevice()}
+              className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-[#4A5C55] transition-colors hover:bg-[#F7FAF8] hover:text-[#083D2D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005139] disabled:opacity-50"
+            >
+              {checkingLocal ? (
+                <Smartphone className="h-3.5 w-3.5 animate-pulse text-[#0E6B4E]" aria-hidden="true" />
+              ) : (
+                <UserCheck className="h-3.5 w-3.5 text-[#0E6B4E]" aria-hidden="true" />
+              )}
               <span>
-                <span className="block text-sm font-semibold">
-                  Já tenho um cadastro neste dispositivo
-                </span>
-                <span className="block text-[11px] text-on-surface-variant">
-                  Verificar prontuários salvos localmente neste aparelho
-                </span>
+                {checkingLocal
+                  ? 'Verificando dispositivo...'
+                  : 'Já tenho um cadastro neste dispositivo'}
               </span>
-            </span>
-            <Smartphone
-              className="h-4 w-4 shrink-0 text-on-surface-variant"
-              aria-hidden="true"
-            />
-          </button>
-        </section>
+            </button>
+          </div>
+        </OnboardingGlassCard>
 
         {/* Resultado da verificação de cadastros locais */}
         {localProfiles !== null && (
-          <section
-            aria-label="Cadastros encontrados neste dispositivo"
-            className="space-y-3 rounded-2xl bg-surface-container-low p-4 shadow-soft"
+          <OnboardingGlassCard
+            tinted
+            ariaLabel="Cadastros encontrados neste dispositivo"
+            className="space-y-3 p-4"
           >
             {meaningfulLocalProfiles.length > 0 ? (
               <>
                 <div className="space-y-0.5">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-primary">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[#005139]">
                     Cadastros encontrados localmente
                   </h2>
-                  <p className="text-xs text-on-surface-variant">
-                    Selecione um prontuário abaixo para continuar sua
-                    configuração sem perder nenhum registro.
+                  <p className="text-xs text-[#4A5C55]">
+                    Selecione um prontuário para continuar sem perder dados.
                   </p>
                 </div>
 
@@ -230,18 +210,18 @@ export function WelcomeScreen({
                         type="button"
                         disabled={selectingId !== null}
                         onClick={() => void handleSelectProfile(item.profile.id)}
-                        className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl bg-background px-3.5 py-2.5 text-left shadow-soft hover:bg-surface-container"
+                        className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-[16px] border border-[#DCE5DF] bg-white/90 px-3.5 py-2.5 text-left transition-colors hover:bg-[#F7FAF8]"
                       >
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-on-surface">
+                          <p className="truncate text-sm font-semibold text-[#083D2D]">
                             {item.displayName}
                           </p>
-                          <p className="text-[11px] text-on-surface-variant">
+                          <p className="text-[11px] text-[#4A5C55]">
                             {item.profile.relationship_label ?? 'Titular'} •{' '}
                             {item.recordsCount} registro(s) local(is)
                           </p>
                         </div>
-                        <span className="shrink-0 text-xs font-semibold text-primary">
+                        <span className="shrink-0 text-xs font-semibold text-[#005139]">
                           {selectingId === item.profile.id
                             ? 'Abrindo...'
                             : 'Continuar'}
@@ -252,33 +232,29 @@ export function WelcomeScreen({
                 </ul>
               </>
             ) : (
-              <div className="space-y-2.5 text-xs">
-                <p className="font-semibold text-on-surface">
-                  Nenhum prontuário anterior foi encontrado neste dispositivo.
+              <div className="space-y-1.5 text-xs">
+                <p className="font-semibold text-[#083D2D]">
+                  Nenhum prontuário anterior encontrado neste dispositivo.
                 </p>
-                <p className="text-on-surface-variant">
-                  O Minha Saúde funciona 100% offline e não armazena contas ou
-                  prontuários em servidores na nuvem. Se você usava o aplicativo
-                  em outro aparelho ou reinstalou o app, use{' '}
-                  <strong>Restaurar backup</strong> com o seu arquivo salvo, ou
-                  inicie um novo prontuário agora.
+                <p className="leading-relaxed text-[#4A5C55]">
+                  O Minha Saúde é 100% offline. Se usava em outro aparelho,
+                  toque em <strong>Restaurar backup</strong> ou crie um novo
+                  prontuário acima.
                 </p>
               </div>
             )}
-          </section>
+          </OnboardingGlassCard>
         )}
 
-        {/* Rodapé de privacidade */}
-        <footer className="flex items-center justify-center gap-2 text-center text-[11px] text-on-surface-variant">
+        {/* Rodapé discreto de privacidade */}
+        <footer className="flex items-center justify-center gap-1.5 pt-1 text-center text-[11px] text-[#4A5C55]">
           <ShieldCheck
-            className="h-3.5 w-3.5 shrink-0 text-primary"
+            className="h-3.5 w-3.5 shrink-0 text-[#0E6B4E]"
             aria-hidden="true"
           />
-          <span>
-            Dados 100% locais e offline • Protegido por PIN de 6 dígitos
-          </span>
+          <span>100% offline e local • Protegido por PIN de 6 dígitos</span>
         </footer>
-      </div>
-    </div>
+      </main>
+    </OnboardingCanvas>
   );
 }

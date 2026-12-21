@@ -1,8 +1,30 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
-import { Delete, Fingerprint, KeyRound, Lock } from 'lucide-react';
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  Fingerprint,
+  KeyRound,
+  Lock,
+} from 'lucide-react';
 import { useAppLock } from '../../core/security/appLockProvider';
 import { appLockService } from '../../core/security/appLockService';
+import {
+  AuthorialEcgPulse,
+  BrandWordmark,
+  ONBOARDING_BTN_GLASS_CLASS,
+  ONBOARDING_BTN_PRIMARY_CLASS,
+  OnboardingCanvas,
+  OnboardingGlassCard,
+} from '../../modules/onboarding/components/OnboardingShell';
 import { useBodyScrollLock } from './Modal';
 
 const AccessRecoveryModal = lazy(() =>
@@ -10,8 +32,6 @@ const AccessRecoveryModal = lazy(() =>
     default: m.AccessRecoveryModal,
   }))
 );
-
-const KEYPAD_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] as const;
 
 export function AppLockOverlay() {
   const {
@@ -23,10 +43,14 @@ export function AppLockOverlay() {
   } = useAppLock();
 
   const [pin, setPin] = useState('');
+  const [showPin, setShowPin] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
+
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const autoBiometricTriggeredRef = useRef(false);
 
   const canUseBiometric = settings.biometricEnabled && biometricAvailable;
@@ -62,16 +86,25 @@ export function AppLockOverlay() {
 
   const submitPin = useCallback(
     async (candidate: string) => {
-      if (candidate.length !== 6) return;
+      if (lockoutSeconds > 0 || submitting) return;
+      if (candidate.length !== 6) {
+        setErrorMsg('Informe os 6 dígitos do PIN.');
+        inputRef.current?.focus();
+        return;
+      }
+
       setSubmitting(true);
       setErrorMsg(null);
+      setStatusMsg('Verificando PIN localmente...');
       try {
         const res = await unlockWithPin(candidate);
         if (res.ok) {
           setPin('');
           setLockoutSeconds(0);
+          setStatusMsg(null);
         } else {
           setPin('');
+          setStatusMsg(null);
           if (res.lockoutSeconds && res.lockoutSeconds > 0) {
             setLockoutSeconds(res.lockoutSeconds);
             setErrorMsg(
@@ -87,62 +120,28 @@ export function AppLockOverlay() {
           } else {
             setErrorMsg('PIN incorreto. Tente novamente.');
           }
+          inputRef.current?.focus();
         }
       } finally {
         setSubmitting(false);
       }
     },
-    [unlockWithPin]
+    [lockoutSeconds, submitting, unlockWithPin]
   );
-
-  const appendDigit = useCallback(
-    (digit: string) => {
-      if (submitting || lockoutSeconds > 0) return;
-      setErrorMsg(null);
-      setPin((prev) => {
-        if (prev.length >= 6) return prev;
-        const next = `${prev}${digit}`;
-        if (next.length === 6) {
-          void submitPin(next);
-        }
-        return next;
-      });
-    },
-    [submitting, lockoutSeconds, submitPin]
-  );
-
-  const backspace = useCallback(() => {
-    if (submitting || lockoutSeconds > 0) return;
-    setErrorMsg(null);
-    setPin((prev) => prev.slice(0, -1));
-  }, [submitting, lockoutSeconds]);
-
-  useEffect(() => {
-    if (!isLocked || !settings.hasPin || recoveryOpen) return;
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key >= '0' && event.key <= '9') {
-        event.preventDefault();
-        appendDigit(event.key);
-      } else if (event.key === 'Backspace') {
-        event.preventDefault();
-        backspace();
-      }
-    }
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isLocked, settings.hasPin, recoveryOpen, appendDigit, backspace]);
 
   const handleBiometric = useCallback(async () => {
+    if (submitting) return;
     setErrorMsg(null);
+    setStatusMsg('Aguardando confirmação biométrica...');
     setSubmitting(true);
     try {
       const result = await unlockWithBiometric();
       if (result.success) {
         setPin('');
         setLockoutSeconds(0);
+        setStatusMsg(null);
       } else {
+        setStatusMsg(null);
         setErrorMsg(
           result.message ??
             'Biometria indisponível neste momento. Use o PIN de 6 dígitos.'
@@ -151,7 +150,7 @@ export function AppLockOverlay() {
     } finally {
       setSubmitting(false);
     }
-  }, [unlockWithBiometric]);
+  }, [submitting, unlockWithBiometric]);
 
   // Aciona biometria automaticamente na abertura quando habilitada e disponível (uma única vez por bloqueio)
   useEffect(() => {
@@ -181,115 +180,171 @@ export function AppLockOverlay() {
 
   if (!overlayVisible || typeof document === 'undefined') return null;
 
-  const keypadDisabled = submitting || lockoutSeconds > 0;
+  const isDisabled = submitting || lockoutSeconds > 0;
 
   return createPortal(
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Aplicativo bloqueado"
-      className="ms-app-canvas fixed inset-0 z-lock-overlay flex flex-col items-center justify-center overflow-y-auto overscroll-contain px-6 pt-[calc(2rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] text-on-background"
+      aria-label="Acesso ao prontuário"
+      className="fixed inset-0 z-lock-overlay overflow-y-auto overscroll-contain"
     >
-      <div className="w-full max-w-xs space-y-6 text-center">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-tint-sage text-primary shadow-soft">
-          <Lock className="h-6 w-6" aria-hidden="true" />
-        </div>
+      <OnboardingCanvas centered>
+        {/* Marca tipográfica minimalista com linha champagne */}
+        <header className="mb-6 flex w-full flex-col items-center">
+          <BrandWordmark variant="hero" />
+        </header>
 
-        <div>
-          <h1 className="font-display text-2xl text-on-surface">
-            Prontuário protegido
-          </h1>
-          <p className="mt-1 text-xs text-on-surface-variant">
-            {lockoutSeconds > 0
-              ? `Aguarde ${lockoutSeconds}s para tentar novamente.`
-              : canUseBiometric
-                ? 'Use sua biometria ou digite seu PIN de 6 dígitos para acessar.'
-                : 'Digite seu PIN de 6 dígitos para acessar seu prontuário.'}
-          </p>
-        </div>
+        <main className="flex w-full flex-col items-center gap-5">
+          {/* Apresentação editorial + Pulso ECG minimalista */}
+          <section className="flex w-full max-w-[320px] flex-col items-center gap-2 text-center">
+            <h1 className="font-display text-[28px] leading-[34px] font-semibold tracking-tight text-[#083D2D] text-balance">
+              Seu cuidado começa por aqui.
+            </h1>
+            <p className="text-[15px] leading-relaxed text-[#4A5C55]">
+              Seu prontuário pessoal, seus exames e sua evolução reunidos em um
+              só lugar.
+            </p>
+            <AuthorialEcgPulse />
+          </section>
 
-        <div
-          aria-label={`${pin.length} de 6 dígitos informados`}
-          className="flex justify-center gap-3"
-        >
-          {[0, 1, 2, 3, 4, 5].map((idx) => {
-            const filled = idx < pin.length;
-            return (
-              <span
-                key={idx}
-                className={`h-3.5 w-3.5 rounded-full transition-colors ${
-                  filled ? 'bg-primary' : 'bg-surface-container-highest'
-                }`}
-              />
-            );
-          })}
-        </div>
-
-        {errorMsg && (
-          <p role="alert" className="text-xs font-semibold text-coral">
-            {errorMsg}
-          </p>
-        )}
-
-        <div className="grid grid-cols-3 gap-3">
-          {KEYPAD_DIGITS.slice(0, 9).map((digit) => (
-            <button
-              key={digit}
-              type="button"
-              disabled={keypadDisabled}
-              onClick={() => appendDigit(digit)}
-              className="flex min-h-[52px] items-center justify-center rounded-2xl bg-surface-container-low font-display text-xl text-on-surface shadow-soft transition-colors hover:bg-surface-container active:bg-surface-container-high disabled:opacity-40"
+          {/* Cartão Modern Glass de Acesso */}
+          <OnboardingGlassCard ariaLabel="Desbloqueio por PIN ou biometria" className="p-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitPin(pin);
+              }}
+              className="flex flex-col gap-3"
             >
-              {digit}
-            </button>
-          ))}
+              {/* Cabeçalho PIN + 6 indicadores visuais */}
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="lock-pin-input"
+                  className="text-xs font-semibold tracking-wide text-[#4A5C55]"
+                >
+                  PIN de acesso
+                </label>
+                <div
+                  aria-label={`${pin.length} de 6 dígitos informados`}
+                  className="flex items-center gap-1.5"
+                >
+                  {[0, 1, 2, 3, 4, 5].map((idx) => {
+                    const filled = idx < pin.length;
+                    return (
+                      <span
+                        key={idx}
+                        className={`h-2 w-2 rounded-full transition-colors duration-150 ${
+                          filled ? 'bg-[#005139]' : 'bg-[#DCE5DF]'
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
 
-          {canUseBiometric ? (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void handleBiometric()}
-              aria-label="Desbloquear com biometria"
-              className="flex min-h-[52px] items-center justify-center rounded-2xl bg-tint-lavender text-secondary shadow-soft transition-colors hover:bg-surface-container"
-            >
-              <Fingerprint className="h-6 w-6" aria-hidden="true" />
-            </button>
-          ) : (
-            <div aria-hidden="true" />
-          )}
+              {/* Campo de PIN + Mostrar/Ocultar + Biometria integrada */}
+              <div className="flex items-center gap-2">
+                <div className="relative flex flex-1 items-center">
+                  <Lock
+                    className="pointer-events-none absolute left-3 h-[18px] w-[18px] text-[#005139]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    ref={inputRef}
+                    id="lock-pin-input"
+                    type={showPin ? 'text' : 'password'}
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={6}
+                    autoComplete="current-password"
+                    disabled={isDisabled}
+                    value={pin}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                      setPin(digits);
+                      setErrorMsg(null);
+                      setStatusMsg(null);
+                    }}
+                    placeholder="••••••"
+                    aria-describedby="lock-pin-feedback"
+                    className="min-h-[48px] w-full rounded-[16px] border border-[#DCE5DF] bg-[#F7FAF8]/90 pl-10 pr-10 font-mono text-lg font-medium tracking-[0.22em] text-[#083D2D] placeholder:text-[#6E7F78] transition-colors duration-150 focus:border-[#005139] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#005139]/20 disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => setShowPin((prev) => !prev)}
+                    aria-label={showPin ? 'Ocultar PIN' : 'Mostrar PIN'}
+                    className="absolute right-2 inline-flex h-8 w-8 items-center justify-center rounded-full text-[#4A5C55] transition-colors hover:text-[#083D2D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005139]"
+                  >
+                    {showPin ? (
+                      <EyeOff className="h-[18px] w-[18px]" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-[18px] w-[18px]" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
 
-          <button
-            type="button"
-            disabled={keypadDisabled}
-            onClick={() => appendDigit('0')}
-            className="flex min-h-[52px] items-center justify-center rounded-2xl bg-surface-container-low font-display text-xl text-on-surface shadow-soft transition-colors hover:bg-surface-container active:bg-surface-container-high disabled:opacity-40"
-          >
-            0
-          </button>
+                {canUseBiometric && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleBiometric()}
+                    aria-label="Acessar com biometria"
+                    title="Acessar com biometria"
+                    className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px] border border-[#DCE5DF] bg-[#F7FAF8]/90 text-[#005139] transition-all duration-150 hover:border-[#C8A45D]/80 hover:bg-[#EFF4F1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005139] focus-visible:ring-offset-2 active:scale-95 disabled:opacity-50"
+                  >
+                    <Fingerprint className="h-[22px] w-[22px]" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
 
-          <button
-            type="button"
-            disabled={keypadDisabled || pin.length === 0}
-            onClick={backspace}
-            aria-label="Apagar último dígito"
-            className="flex min-h-[52px] items-center justify-center rounded-2xl bg-surface-container-low text-on-surface shadow-soft transition-colors hover:bg-surface-container disabled:opacity-40"
-          >
-            <Delete className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </div>
+              {/* Feedback de erro, bloqueio ou status */}
+              {(errorMsg || lockoutSeconds > 0 || statusMsg) && (
+                <p
+                  id="lock-pin-feedback"
+                  role={errorMsg ? 'alert' : 'status'}
+                  className={`text-xs font-medium ${
+                    errorMsg
+                      ? 'text-[#BA1A1A]'
+                      : lockoutSeconds > 0
+                        ? 'text-[#A66E14]'
+                        : 'text-[#4A5C55]'
+                  }`}
+                >
+                  {errorMsg ??
+                    (lockoutSeconds > 0
+                      ? `Aguarde ${lockoutSeconds}s para tentar novamente.`
+                      : statusMsg)}
+                </p>
+              )}
 
-        <div className="pt-2">
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={() => setRecoveryOpen(true)}
-            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-on-surface-variant transition-colors hover:bg-surface-container hover:text-on-surface"
-          >
-            <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Esqueci meu PIN / Recuperar acesso</span>
-          </button>
-        </div>
-      </div>
+              {/* Botão primário */}
+              <button
+                type="submit"
+                disabled={isDisabled}
+                className={`w-full ${ONBOARDING_BTN_PRIMARY_CLASS}`}
+              >
+                <span>
+                  {submitting ? 'Verificando...' : 'Acessar meu prontuário'}
+                </span>
+                <ArrowRight className="h-[18px] w-[18px]" aria-hidden="true" />
+              </button>
+
+              {/* Ação secundária: Recuperação segura de acesso */}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setRecoveryOpen(true)}
+                className={`w-full ${ONBOARDING_BTN_GLASS_CLASS}`}
+              >
+                <KeyRound className="h-3.5 w-3.5 text-[#0E6B4E]" aria-hidden="true" />
+                <span>Esqueci meu PIN / Recuperar acesso</span>
+              </button>
+            </form>
+          </OnboardingGlassCard>
+        </main>
+      </OnboardingCanvas>
 
       {recoveryOpen && (
         <Suspense fallback={null}>

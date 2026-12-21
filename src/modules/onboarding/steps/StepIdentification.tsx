@@ -15,6 +15,12 @@ import {
 } from '../../clinical/types';
 import { physicalRepository } from '../../physical/repository';
 import type { Profile } from '../../profile/types';
+import {
+  ONBOARDING_BTN_GLASS_CLASS,
+  ONBOARDING_BTN_PRIMARY_CLASS,
+  ONBOARDING_FIELD_CLASS,
+  OnboardingGlassCard,
+} from '../components/OnboardingShell';
 import { onboardingService } from '../onboardingService';
 
 interface Props {
@@ -166,55 +172,52 @@ export function StepIdentification({
 
   if (loading) {
     return (
-      <div className="rounded-2xl bg-surface-container-low p-6 text-center text-xs text-on-surface-variant shadow-soft">
+      <OnboardingGlassCard className="p-6 text-center text-xs text-[#4A5C55]">
         Carregando dados de identificação...
-      </div>
+      </OnboardingGlassCard>
     );
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="flex items-center gap-2.5">
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-tint-sage text-primary">
-          <UserRound className="h-4 w-4" aria-hidden="true" />
-        </span>
-        <div>
-          <h2 className="font-display text-lg text-on-surface">
-            Etapa 1: Identificação do paciente
-          </h2>
-          <p className="text-xs text-on-surface-variant">
-            Apenas o nome é necessário agora. Você pode ajustar ou completar
-            qualquer campo depois na Ficha Clínica.
-          </p>
+    <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+      {/* Título da etapa */}
+      <section className="flex items-center gap-3">
+        <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#C8A45D]/45 bg-[#F7FAF8]/90 text-[#0E6B4E]">
+          <UserRound className="h-[18px] w-[18px]" aria-hidden="true" />
         </div>
-      </div>
+        <h1 className="font-display text-xl leading-snug font-semibold tracking-tight text-[#083D2D]">
+          Etapa 1: Identificação do paciente
+        </h1>
+      </section>
 
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-xl bg-tint-coral px-3.5 py-2.5 text-xs font-medium text-coral"
+          className="rounded-[16px] border border-[#BA1A1A]/20 bg-[#FFDAD6]/80 px-4 py-2.5 text-xs font-medium text-[#93000A]"
         >
           {errorMsg}
         </div>
       )}
 
-      <div className="space-y-3.5 rounded-2xl bg-surface-container-low p-4 shadow-soft">
-        <label className="block space-y-1">
-          <span className="text-xs font-semibold text-on-surface">
+      {/* Cartão Modern Glass do formulário */}
+      <OnboardingGlassCard className="flex flex-col gap-3.5 p-4">
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-semibold text-[#083D2D]">
             Nome completo *
           </span>
           <input
             type="text"
+            required
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
             placeholder="Ex.: Maria Clara Souza"
             autoComplete="name"
-            className="w-full rounded-xl bg-background px-3.5 py-2.5 text-sm text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+            className={ONBOARDING_FIELD_CLASS}
           />
         </label>
 
-        <label className="block space-y-1">
-          <span className="text-xs font-medium text-on-surface">
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-semibold text-[#083D2D]">
             Nome social (opcional)
           </span>
           <input
@@ -222,16 +225,16 @@ export function StepIdentification({
             value={socialName}
             onChange={(e) => setSocialName(e.target.value)}
             placeholder="Como prefere ser chamado(a)"
-            className="w-full rounded-xl bg-background px-3.5 py-2.5 text-sm text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+            className={ONBOARDING_FIELD_CLASS}
           />
         </label>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="block space-y-1">
-            <span className="flex items-center justify-between text-xs font-medium text-on-surface">
+          <label className="flex flex-col gap-1">
+            <span className="flex items-center justify-between text-xs font-semibold text-[#083D2D]">
               <span>Data de nascimento</span>
               {liveAge !== null && (
-                <span className="text-[11px] font-semibold text-primary">
+                <span className="font-mono text-[11px] font-semibold text-[#0E6B4E]">
                   {liveAge} {liveAge === 1 ? 'ano' : 'anos'}
                 </span>
               )}
@@ -241,12 +244,12 @@ export function StepIdentification({
               max={todayStr}
               value={birthDate}
               onChange={(e) => setBirthDate(e.target.value)}
-              className="w-full rounded-xl bg-background px-3.5 py-2.5 text-sm text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+              className={ONBOARDING_FIELD_CLASS}
             />
           </label>
 
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-on-surface">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-semibold text-[#083D2D]">
               Sexo biológico
             </span>
             <select
@@ -254,7 +257,7 @@ export function StepIdentification({
               onChange={(e) =>
                 setBiologicalSex(e.target.value as BiologicalSex)
               }
-              className="w-full rounded-xl bg-background px-3.5 py-2.5 text-sm text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+              className={ONBOARDING_FIELD_CLASS}
             >
               {(Object.keys(BIOLOGICAL_SEX_LABELS) as BiologicalSex[]).map(
                 (key) => (
@@ -268,14 +271,14 @@ export function StepIdentification({
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-on-surface">
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-semibold text-[#083D2D]">
               Tipo sanguíneo
             </span>
             <select
               value={bloodType}
               onChange={(e) => setBloodType(e.target.value as BloodType)}
-              className="w-full rounded-xl bg-background px-3.5 py-2.5 text-sm text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
+              className={ONBOARDING_FIELD_CLASS}
             >
               {BLOOD_TYPES.map((bt) => (
                 <option key={bt.value} value={bt.value}>
@@ -285,65 +288,56 @@ export function StepIdentification({
             </select>
           </label>
 
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-on-surface">
-              Altura (cm)
-            </span>
-            <input
-              type="text"
-              inputMode="decimal"
-              value={heightCm}
-              onChange={(e) => setHeightCm(e.target.value)}
-              placeholder="Ex.: 170"
-              className="w-full rounded-xl bg-background px-3.5 py-2.5 text-sm text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
-            />
-          </label>
+          <div className="grid grid-cols-2 gap-2.5 sm:col-span-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-[#083D2D]">
+                Altura (cm)
+              </span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={heightCm}
+                onChange={(e) => setHeightCm(e.target.value)}
+                placeholder="Ex.: 170"
+                className={ONBOARDING_FIELD_CLASS}
+              />
+            </label>
 
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-on-surface">
-              Peso inicial (kg)
-            </span>
-            <input
-              type="text"
-              inputMode="decimal"
-              value={initialWeightKg}
-              onChange={(e) => setInitialWeightKg(e.target.value)}
-              placeholder="Opcional"
-              className="w-full rounded-xl bg-background px-3.5 py-2.5 text-sm text-on-surface shadow-soft focus:outline-none focus:ring-2 focus:ring-primary/40"
-            />
-          </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-semibold text-[#083D2D]">
+                Peso inicial (kg)
+              </span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={initialWeightKg}
+                onChange={(e) => setInitialWeightKg(e.target.value)}
+                placeholder="Opcional"
+                className={ONBOARDING_FIELD_CLASS}
+              />
+            </label>
+          </div>
         </div>
+      </OnboardingGlassCard>
 
-        <p className="text-[11px] text-on-surface-variant">
-          A idade é calculada automaticamente pela data de nascimento, e o peso
-          inicial (se informado) é salvo como sua primeira medição datada em
-          Saúde Física.
-        </p>
-      </div>
-
-      <div className="space-y-2.5 pt-1">
-        <button
-          type="submit"
-          disabled={savingMode !== null}
-          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-soft hover:bg-primary-container disabled:opacity-50"
-        >
-          <span>
-            {savingMode === 'next'
-              ? 'Salvando...'
-              : 'Continuar para informações clínicas'}
-          </span>
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </button>
-
+      {/* Ações da etapa */}
+      <div className="flex items-center justify-between gap-3 pt-1">
         <button
           type="button"
           disabled={savingMode !== null}
           onClick={() => void persistAndProceed('skip')}
-          className="min-h-[44px] w-full rounded-full bg-surface-container-low px-4 py-2.5 text-xs font-semibold text-on-surface-variant hover:bg-surface-container disabled:opacity-50"
+          className={ONBOARDING_BTN_GLASS_CLASS}
         >
-          {savingMode === 'skip'
-            ? 'Salvando...'
-            : 'Salvar identificação e preencher informações clínicas depois'}
+          <span>{savingMode === 'skip' ? 'Salvando...' : 'Pular'}</span>
+        </button>
+
+        <button
+          type="submit"
+          disabled={savingMode !== null}
+          className={`ml-auto ${ONBOARDING_BTN_PRIMARY_CLASS}`}
+        >
+          <span>{savingMode === 'next' ? 'Salvando...' : 'Continuar'}</span>
+          <ArrowRight className="h-[18px] w-[18px]" aria-hidden="true" />
         </button>
       </div>
     </form>
