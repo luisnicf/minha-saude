@@ -35,27 +35,53 @@ describe('Fase 4.1 — Portão de segurança fail-closed (C1)', () => {
     });
 
     expect(snapshot.status).toBe('error');
-    // Estado exato que o provider produz após a falha: hasPin=false, isLocked=true/false.
-    for (const isLocked of [true, false]) {
-      expect(
-        resolveSecurityGate({
-          initializing: false,
-          loadError: snapshot.status === 'error',
-          isLocked,
-          hasPin: false,
-        })
-      ).toBe('error');
+    // A falha prevalece independentemente do PIN ou do estado de bloqueio.
+    for (const hasPin of [true, false]) {
+      for (const isLocked of [true, false]) {
+        expect(
+          resolveSecurityGate({
+            initializing: false,
+            loadError: snapshot.status === 'error',
+            isLocked,
+            hasPin,
+          })
+        ).toBe('error');
+      }
     }
   });
 
-  it('erro na verificação de biometria também não libera o aplicativo', async () => {
+  it('falha isolada na biometria a desativa, registra o motivo e mantém o fluxo por senha', async () => {
+    const reason = 'plugin indisponível';
     const snapshot = await readSecuritySnapshot({
       getSettings: async () => WITH_PIN,
       checkBiometricAvailability: async () => {
-        throw new Error('plugin indisponível');
+        throw new Error(reason);
       },
     });
-    expect(snapshot.status).toBe('error');
+
+    expect(snapshot).toMatchObject({
+      status: 'ready',
+      settings: { ...WITH_PIN, biometricEnabled: false },
+      biometricAvailable: false,
+      biometricUnavailableReason: reason,
+    });
+
+    expect(
+      resolveSecurityGate({
+        initializing: false,
+        loadError: snapshot.status === 'error',
+        isLocked: true,
+        hasPin: WITH_PIN.hasPin,
+      })
+    ).toBe('locked');
+    expect(
+      resolveSecurityGate({
+        initializing: false,
+        loadError: snapshot.status === 'error',
+        isLocked: false,
+        hasPin: WITH_PIN.hasPin,
+      })
+    ).toBe('open');
   });
 
   it('erro de inicialização não libera: initializing → error nunca passa por "open"', () => {

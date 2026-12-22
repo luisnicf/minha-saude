@@ -41,17 +41,27 @@ interface SecurityReader {
 }
 
 /**
- * Lê as configurações de segurança sem nunca lançar exceção. Qualquer falha
- * resulta em `status: 'error'`, que o portão trata como acesso NEGADO.
+ * Falhas ao ler as configurações resultam em `status: 'error'`. Falhas ao
+ * verificar biometria apenas desativam esse método de autenticação.
  */
 export async function readSecuritySnapshot(
   reader: SecurityReader
 ): Promise<SecuritySnapshot> {
+  let current: AppLockSettings;
   try {
-    const [current, bio] = await Promise.all([
-      reader.getSettings(),
-      reader.checkBiometricAvailability(),
-    ]);
+    current = await reader.getSettings();
+  } catch (error) {
+    return {
+      status: 'error',
+      message:
+        error instanceof Error
+          ? error.message
+          : 'Falha desconhecida ao ler as configurações de segurança.',
+    };
+  }
+
+  try {
+    const bio = await reader.checkBiometricAvailability();
     return {
       status: 'ready',
       settings: {
@@ -63,11 +73,13 @@ export async function readSecuritySnapshot(
     };
   } catch (error) {
     return {
-      status: 'error',
-      message:
-        error instanceof Error
+      status: 'ready',
+      settings: { ...current, biometricEnabled: false },
+      biometricAvailable: false,
+      biometricUnavailableReason:
+        error instanceof Error && error.message
           ? error.message
-          : 'Falha desconhecida ao ler as configurações de segurança.',
+          : 'Falha desconhecida ao verificar disponibilidade biométrica.',
     };
   }
 }

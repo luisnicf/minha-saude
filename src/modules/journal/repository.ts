@@ -2,7 +2,10 @@ import { db } from '../../core/database/connection';
 import { generateId, nowIso } from '../../shared/utils/id';
 import { getMoodMeta, type MoodLevel } from '../mood/types';
 import { profilesRepository } from '../profile/repository';
-import { assertRecordOwnedByProfile } from '../../shared/utils/profileScope';
+import {
+  assertOptionalRecordOwnedByProfile,
+  assertRecordOwnedByProfile,
+} from '../../shared/utils/profileScope';
 import type { JournalEntry } from './types';
 
 interface RawJournalRow {
@@ -56,7 +59,10 @@ export const journalRepository = {
         j.*,
         m.mood AS mood_value
       FROM journal_entries j
-      LEFT JOIN mood_entries m ON j.mood_entry_id = m.id AND m.deleted_at IS NULL
+      LEFT JOIN mood_entries m
+        ON j.mood_entry_id = m.id
+        AND m.profile_id = j.profile_id
+        AND m.deleted_at IS NULL
       WHERE j.deleted_at IS NULL AND j.profile_id = ?
       ORDER BY j.recorded_at DESC;`,
       [activeProfileId]
@@ -71,7 +77,10 @@ export const journalRepository = {
         j.*,
         m.mood AS mood_value
       FROM journal_entries j
-      LEFT JOIN mood_entries m ON j.mood_entry_id = m.id AND m.deleted_at IS NULL
+      LEFT JOIN mood_entries m
+        ON j.mood_entry_id = m.id
+        AND m.profile_id = j.profile_id
+        AND m.deleted_at IS NULL
       WHERE j.id = ? AND j.profile_id = ? AND j.deleted_at IS NULL;`,
       [id, activeProfileId]
     );
@@ -89,6 +98,11 @@ export const journalRepository = {
     const now = nowIso();
     const id = generateId();
     const activeProfileId = await resolveProfileId(data.profile_id);
+    await assertOptionalRecordOwnedByProfile(
+      'mood_entries',
+      data.mood_entry_id,
+      activeProfileId
+    );
     const tagsJson = data.tags.length > 0 ? JSON.stringify(data.tags) : null;
 
     await db.run(
@@ -136,6 +150,11 @@ export const journalRepository = {
   ): Promise<void> {
     const activeProfileId = await resolveProfileId(profileId);
     await assertRecordOwnedByProfile('journal_entries', id, activeProfileId);
+    await assertOptionalRecordOwnedByProfile(
+      'mood_entries',
+      data.mood_entry_id,
+      activeProfileId
+    );
     const tagsJson = data.tags.length > 0 ? JSON.stringify(data.tags) : null;
     await db.run(
       `UPDATE journal_entries SET

@@ -70,23 +70,29 @@ vi.mock('@capacitor/local-notifications', () => ({
   },
 }));
 
-vi.mock('../../core/database/connection', () => ({
-  db: {
+vi.mock('../../core/database/connection', () => {
+  const queryImpl = async <T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = []
+  ): Promise<T[]> => {
+    const stmt = testSqlDb.prepare(sql);
+    const clean = sanitize(params);
+    if (clean.length > 0) stmt.bind(clean);
+    const rows: T[] = [];
+    while (stmt.step()) {
+      rows.push(stmt.getAsObject() as T);
+    }
+    stmt.free();
+    return rows;
+  };
+
+  return {
+    db: {
     initialize: async () => undefined,
-    query: async <T = Record<string, unknown>>(
-      sql: string,
-      params: unknown[] = []
-    ): Promise<T[]> => {
-      const stmt = testSqlDb.prepare(sql);
-      const clean = sanitize(params);
-      if (clean.length > 0) stmt.bind(clean);
-      const rows: T[] = [];
-      while (stmt.step()) {
-        rows.push(stmt.getAsObject() as T);
-      }
-      stmt.free();
-      return rows;
-    },
+    query: queryImpl,
+    readSnapshot: async <T>(
+      work: (tx: { query: typeof queryImpl }) => Promise<T>
+    ): Promise<T> => work({ query: queryImpl }),
     run: async (sql: string, params: unknown[] = []): Promise<void> => {
       testSqlDb.run(sql, sanitize(params));
     },
@@ -143,8 +149,9 @@ vi.mock('../../core/database/connection', () => ({
     execInTransaction: async (sql: string): Promise<void> => {
       testSqlDb.exec(sql);
     },
-  },
-}));
+    },
+  };
+});
 
 vi.mock('../../core/storage/attachmentStorage', () => ({
   attachmentStorage: {
@@ -186,6 +193,7 @@ import { journalRepository } from '../journal/repository';
 import { medicationsRepository } from '../medications/repository';
 import { profilesRepository } from '../profile/repository';
 import { backupService } from '../settings/backupService';
+import { documentsRepository } from './documentsRepository';
 import {
   DEFAULT_CLINICAL_PDF_SECTIONS,
   generateClinicalSummaryPdfBlob,
@@ -560,5 +568,25 @@ describe('Fase 2.2 — Testes de Regressão P1 e P2 da Ficha Clínica', () => {
     expect(restoredConds).toHaveLength(1);
     expect(restoredConds[0].id).toBe(activeCond.id);
     expect(restoredConds[0].doctor_id).toBeNull();
+  });
+
+  it('PDF clínico inclui todas as vacinas mesmo quando há mais de 20 registros', async () => {
+    for (let index = 0; index < 21; index += 1) {
+      const day = String(21 - index).padStart(2, '0');
+      await documentsRepository.createVaccine({
+        name: `Vacina completa ${index + 1}`,
+        applied_at: `2026-12-${day}`,
+      });
+    }
+
+    const bundle = await clinicalRepository.getClinicalRecordBundle();
+    const pdf = await generateClinicalSummaryPdfBlob(
+      bundle,
+      DEFAULT_CLINICAL_PDF_SECTIONS
+    );
+    const pdfText = await pdf.blob.text();
+
+    expect(bundle.vaccines).toHaveLength(21);
+    expect(pdfText).toContain('Vacina completa 21');
   });
 });

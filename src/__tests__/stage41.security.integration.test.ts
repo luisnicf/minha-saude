@@ -125,6 +125,8 @@ import {
   parseStoredPbkdf2Hash,
 } from '../core/security/appLockService';
 import {
+  BACKUP_PBKDF2_MAX_ITERATIONS,
+  BACKUP_PBKDF2_MIN_ITERATIONS,
   decryptBackupPayload,
   encryptBackupPayload,
 } from '../core/security/backupCrypto';
@@ -148,13 +150,13 @@ async function rowOf(table: string, id: string) {
   return rows[0];
 }
 
-const moodPayload = (mood = 'bom') => ({
+const moodPayload = (mood: 'bem' = 'bem') => ({
   recorded_at: '2026-05-01T10:00:00.000Z',
-  mood: mood as 'bom',
+  mood,
   energy: 3,
   anxiety: 1,
   irritability: 1,
-  thoughts: 'normal' as const,
+  thoughts: 'normais' as const,
   impulsivity: 1,
   tags: [] as string[],
 });
@@ -583,10 +585,404 @@ describe('Fase 4.1 — Isolamento entre perfis nos repositórios (A1)', () => {
       is_active: true,
       profile_id: A,
     });
+
     await expect(medicationsRepository.toggleActive(med.id, false, B)).rejects.toBeInstanceOf(
       RecordNotFoundForProfileError
     );
     expect((await rowOf('medications', med.id)).is_active).toBe(1);
+  });
+
+  it('medicamentos: create e update rejeitam dados de domínio inválidos', async () => {
+    const invalidMedication = {
+      name: '',
+      dosage: '1 comprimido',
+      frequency: '1x ao dia',
+      schedules: ['08:00'],
+      start_date: '2026-05-01',
+      is_active: true,
+      profile_id: A,
+    };
+    await expect(
+      medicationsRepository.create(invalidMedication)
+    ).rejects.toThrow('Informe o nome do medicamento.');
+
+    const medication = await medicationsRepository.create({
+      ...invalidMedication,
+      name: 'Losartana',
+    });
+    await expect(
+      medicationsRepository.update(
+        medication.id,
+        {
+          name: 'Losartana',
+          dosage: '1 comprimido',
+          frequency: '1x ao dia',
+          schedules: ['25:00'],
+          start_date: '2026-05-01',
+          is_active: true,
+        },
+        A
+      )
+    ).rejects.toThrow('Informe horários válidos no formato HH:MM.');
+    expect((await medicationsRepository.getById(medication.id, A))?.name).toBe(
+      'Losartana'
+    );
+  });
+
+  it('diário rejeita humor de outro perfil na criação e na edição', async () => {
+    const mood = await moodRepository.create({
+      recorded_at: '2026-05-01T10:00:00.000Z',
+      mood: 'bem',
+      energy: 3,
+      anxiety: 1,
+      irritability: 1,
+      thoughts: 'normais',
+      impulsivity: 1,
+      tags: [],
+      profile_id: A,
+    });
+
+    await expect(
+      journalRepository.create({
+        title: 'Perfil B',
+        content: 'Registro do perfil B',
+        recorded_at: '2026-05-01T10:00:00.000Z',
+        tags: [],
+        mood_entry_id: mood.id,
+        profile_id: B,
+      })
+    ).rejects.toBeInstanceOf(RecordNotFoundForProfileError);
+
+    const journal = await journalRepository.create({
+      title: 'Perfil B',
+      content: 'Registro do perfil B',
+      recorded_at: '2026-05-01T10:00:00.000Z',
+      tags: [],
+      profile_id: B,
+    });
+    await expect(
+      journalRepository.update(
+        journal.id,
+        {
+          title: 'Perfil B',
+          content: 'Registro do perfil B',
+          recorded_at: '2026-05-01T10:00:00.000Z',
+          tags: [],
+          mood_entry_id: mood.id,
+        },
+        B
+      )
+    ).rejects.toBeInstanceOf(RecordNotFoundForProfileError);
+    expect((await rowOf('journal_entries', journal.id)).mood_entry_id).toBeNull();
+  });
+
+  it('diário não exibe humor vinculado de outro perfil', async () => {
+    const mood = await moodRepository.create({
+      recorded_at: '2026-05-01T10:00:00.000Z',
+      mood: 'bem',
+      energy: 3,
+      anxiety: 1,
+      irritability: 1,
+      thoughts: 'normais',
+      impulsivity: 1,
+      tags: [],
+      profile_id: A,
+    });
+    const journal = await journalRepository.create({
+      title: 'Perfil B',
+      content: 'Registro do perfil B',
+      recorded_at: '2026-05-01T10:00:00.000Z',
+      tags: [],
+      profile_id: B,
+    });
+    await db.run(
+      'UPDATE journal_entries SET mood_entry_id = ? WHERE id = ?;',
+      [mood.id, journal.id]
+    );
+
+    expect((await journalRepository.listEntries(B))[0].mood_label).toBeNull();
+    expect((await journalRepository.getById(journal.id, B))?.mood_label).toBeNull();
+  });
+
+  it('medicamentos não exibe médico de outro perfil', async () => {
+    const doctor = await appointmentsRepository.createDoctor({
+      name: 'Médico do perfil A',
+      profile_id: A,
+    });
+    const medication = await medicationsRepository.create({
+      name: 'Medicamento do perfil B',
+      dosage: '1 comprimido',
+      frequency: '1x ao dia',
+      schedules: ['08:00'],
+      start_date: '2026-05-01',
+      is_active: true,
+      profile_id: B,
+    });
+    await db.run('UPDATE medications SET doctor_id = ? WHERE id = ?;', [
+      doctor.id,
+      medication.id,
+    ]);
+
+    expect((await medicationsRepository.listMedications(B))[0].doctor_name).toBeNull();
+    expect((await medicationsRepository.getById(medication.id, B))?.doctor_name).toBeNull();
+  });
+
+  it('medicamentos preserva o nome do profissional excluído no histórico', async () => {
+    const doctor = await appointmentsRepository.createDoctor({
+      name: 'Profissional histórico',
+      profile_id: B,
+    });
+    const medication = await medicationsRepository.create({
+      name: 'Medicamento com profissional',
+      dosage: '10 mg',
+      frequency: '1x ao dia',
+      schedules: ['08:00'],
+      start_date: '2026-05-01',
+      doctor_id: doctor.id,
+      is_active: true,
+      profile_id: B,
+    });
+    await appointmentsRepository.deleteDoctor(doctor.id, B);
+
+    expect(await appointmentsRepository.listDoctors(B)).toHaveLength(0);
+    expect(await medicationsRepository.listMedications(B)).toMatchObject([
+      {
+        id: medication.id,
+        doctor_id: doctor.id,
+        doctor_name: 'Profissional histórico',
+      },
+    ]);
+  });
+
+  it('histórico não exibe medicamento pertencente a outro perfil', async () => {
+    const medication = await medicationsRepository.create({
+      name: 'Medicamento do perfil A',
+      dosage: '1 comprimido',
+      frequency: '1x ao dia',
+      schedules: ['08:00'],
+      start_date: '2026-05-01',
+      is_active: true,
+      profile_id: A,
+    });
+
+    await medicationsRepository.logDose({
+      medication,
+      scheduled_for: '2026-05-02T08:00:00.000Z',
+      status: 'tomado',
+      profile_id: A,
+    });
+    await db.run(
+      `INSERT INTO medication_logs (
+        id, profile_id, medication_id, scheduled_for, taken_at, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+      [
+        'cross-profile-medication-log',
+        B,
+        medication.id,
+        '2026-05-02T08:00:00.000Z',
+        '2026-05-02T08:00:00.000Z',
+        'tomado',
+        '2026-05-02T08:00:00.000Z',
+        '2026-05-02T08:00:00.000Z',
+      ]
+    );
+
+    expect(await medicationsRepository.listLogs(20, A)).toHaveLength(1);
+    expect(await medicationsRepository.listLogs(20, B)).toHaveLength(0);
+  });
+
+  it('histórico de doses conserva o snapshot após edição e exclusão lógica do medicamento', async () => {
+    const medication = await medicationsRepository.create({
+      name: 'Medicamento original',
+      dosage: '10 mg',
+      frequency: '1x ao dia',
+      schedules: ['08:00'],
+      start_date: '2026-05-01',
+      is_active: true,
+      profile_id: A,
+    });
+    await medicationsRepository.logDose({
+      medication,
+      scheduled_for: '2026-05-02T08:00:00.000Z',
+      status: 'tomado',
+      profile_id: A,
+    });
+    await medicationsRepository.update(
+      medication.id,
+      {
+        name: 'Medicamento atualizado',
+        dosage: '20 mg',
+        frequency: '2x ao dia',
+        schedules: ['08:00', '20:00'],
+        start_date: '2026-05-01',
+        is_active: true,
+      },
+      A
+    );
+    await medicationsRepository.delete(medication.id, A);
+
+    expect(await medicationsRepository.listMedications(A)).toHaveLength(0);
+    expect(await medicationsRepository.listLogs(20, A)).toMatchObject([
+      {
+        medication_id: medication.id,
+        medication_name: 'Medicamento original',
+        medication_dosage: '10 mg',
+        medication_frequency: '1x ao dia',
+      },
+    ]);
+  });
+
+  it('dose excluída durante a atualização não tem seu status alterado', async () => {
+    const medication = await medicationsRepository.create({
+      name: 'Medicamento do perfil A',
+      dosage: '1 comprimido',
+      frequency: '1x ao dia',
+      schedules: ['08:00'],
+      start_date: '2026-05-01',
+      is_active: true,
+      profile_id: A,
+    });
+    await medicationsRepository.logDose({
+      medication,
+      scheduled_for: '2026-05-02T08:00:00.000Z',
+      status: 'adiado',
+      profile_id: A,
+    });
+    const [log] = await db.query<{ id: string }>(
+      'SELECT id FROM medication_logs WHERE medication_id = ?;',
+      [medication.id]
+    );
+
+    failRunWhen = (sql, params) => {
+      if (sql.includes('UPDATE medication_logs SET') && typeof params[4] === 'string') {
+        testSqlDb.run(
+          'UPDATE medication_logs SET deleted_at = ? WHERE id = ?;',
+          ['2026-05-02T09:00:00.000Z', params[4]]
+        );
+      }
+      return false;
+    };
+    try {
+      await medicationsRepository.logDose({
+        medication,
+        scheduled_for: '2026-05-02T08:00:00.000Z',
+        status: 'tomado',
+        profile_id: A,
+      });
+    } finally {
+      failRunWhen = null;
+    }
+
+    const deletedLog = await rowOf('medication_logs', log.id);
+    expect(deletedLog.status).toBe('adiado');
+    expect(deletedLog.deleted_at).toBeTruthy();
+  });
+
+  it('consultas não exibem médicos, locais ou consultas de origem de outro perfil', async () => {
+    const doctor = await appointmentsRepository.createDoctor({
+      name: 'Médico do perfil A',
+      profile_id: A,
+    });
+    const location = await appointmentsRepository.createLocation({
+      name: 'Local do perfil A',
+      type: 'clinica',
+      profile_id: A,
+    });
+    const parent = await appointmentsRepository.createAppointment({
+      title: 'Consulta de origem do perfil A',
+      date_time: '2099-12-24T10:00:00.000Z',
+      profile_id: A,
+    });
+    const appointment = await appointmentsRepository.createAppointment({
+      title: 'Consulta do perfil B',
+      date_time: '2099-12-25T10:00:00.000Z',
+      profile_id: B,
+    });
+    await db.run(
+      `UPDATE appointments
+       SET doctor_id = ?, location_id = ?, parent_appointment_id = ?
+       WHERE id = ?;`,
+      [doctor.id, location.id, parent.id, appointment.id]
+    );
+
+    const listed = (await appointmentsRepository.listAppointments(B))[0];
+    expect(listed).toMatchObject({
+      id: appointment.id,
+      doctor_name: null,
+      location_name: null,
+      parent_title: null,
+    });
+    expect(
+      await appointmentsRepository.getAppointmentById(appointment.id, B)
+    ).toMatchObject({
+      doctor_name: null,
+      location_name: null,
+      parent_title: null,
+    });
+    expect(await appointmentsRepository.getNextAppointment(B)).toMatchObject({
+      id: appointment.id,
+      doctor_name: null,
+      location_name: null,
+    });
+  });
+
+  it('consultas preservam nomes históricos de médicos e locais excluídos', async () => {
+    const doctor = await appointmentsRepository.createDoctor({
+      name: 'Médico excluído',
+      profile_id: B,
+    });
+    const location = await appointmentsRepository.createLocation({
+      name: 'Local excluído',
+      type: 'clinica',
+      profile_id: B,
+    });
+    const parent = await appointmentsRepository.createAppointment({
+      title: 'Consulta de origem excluída',
+      date_time: '2020-12-24T10:00:00.000Z',
+      status: 'realizada',
+      profile_id: B,
+    });
+    const appointment = await appointmentsRepository.createAppointment({
+      title: 'Consulta do perfil B',
+      doctor_id: doctor.id,
+      location_id: location.id,
+      parent_appointment_id: parent.id,
+      date_time: '2099-12-25T10:00:00.000Z',
+      profile_id: B,
+    });
+    await db.run('UPDATE doctors SET deleted_at = ? WHERE id = ?;', [
+      '2026-05-02T09:00:00.000Z',
+      doctor.id,
+    ]);
+    await db.run('UPDATE locations SET deleted_at = ? WHERE id = ?;', [
+      '2026-05-02T09:00:00.000Z',
+      location.id,
+    ]);
+    await db.run('UPDATE appointments SET deleted_at = ? WHERE id = ?;', [
+      '2026-05-02T09:00:00.000Z',
+      parent.id,
+    ]);
+
+    const listed = (await appointmentsRepository.listAppointments(B)).find(
+      (item) => item.id === appointment.id
+    );
+    expect(listed).toMatchObject({
+      doctor_name: 'Médico excluído',
+      location_name: 'Local excluído',
+      parent_title: null,
+    });
+    expect(
+      await appointmentsRepository.getAppointmentById(appointment.id, B)
+    ).toMatchObject({
+      doctor_name: 'Médico excluído',
+      location_name: 'Local excluído',
+      parent_title: null,
+    });
+    expect(await appointmentsRepository.getNextAppointment(B)).toMatchObject({
+      id: appointment.id,
+      doctor_name: 'Médico excluído',
+      location_name: 'Local excluído',
+    });
   });
 });
 
@@ -611,6 +1007,21 @@ describe('Fase 4.1 — Formulários usam o perfil ativo do contexto', () => {
       expect(src, rel).not.toMatch(/Repository\.(getById|get\w+ById|getAppointmentById)\(id\)/);
       expect(src, rel).not.toMatch(/Repository\.update\w*\(id, payload\)/);
     }
+  });
+
+  it('o formulário do diário limpa e revalida o humor ao trocar de perfil', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { resolve } = await import('node:path');
+    const src = readFileSync(
+      resolve(process.cwd(), 'src/modules/journal/JournalFormPage.tsx'),
+      'utf-8'
+    );
+
+    expect(src).toContain("setMoodEntryId('')");
+    expect(src).toContain('moodOptionsProfileId === activeProfileId');
+    expect(src).toContain(
+      'moods.some((moodEntry) => moodEntry.id === existing.mood_entry_id)'
+    );
   });
 });
 
@@ -775,13 +1186,34 @@ describe('Fase 4.1 — Credenciais: setPin/clearPin atômicos e limites PBKDF2 (
     expect(await decryptBackupPayload(encrypted, 'senha-backup')).toBe('{"ok":true}');
 
     const envelope = JSON.parse(encrypted) as Record<string, unknown>;
-    for (const bad of [1_000_000_000, -5, 0, 100.5, 'muitas', 5_000]) {
+    for (const bad of [
+      1_000_000_000,
+      -5,
+      0,
+      100.5,
+      'muitas',
+      BACKUP_PBKDF2_MIN_ITERATIONS - 1,
+      BACKUP_PBKDF2_MAX_ITERATIONS + 1,
+    ]) {
       const tampered = JSON.stringify({ ...envelope, iterations: bad });
       const started = Date.now();
       await expect(decryptBackupPayload(tampered, 'senha-backup')).rejects.toThrow(
         /incompat/i
       );
       expect(Date.now() - started).toBeLessThan(1_000);
+    }
+
+    for (const acceptedIterations of [
+      BACKUP_PBKDF2_MIN_ITERATIONS,
+      BACKUP_PBKDF2_MIN_ITERATIONS + 1,
+    ]) {
+      const tampered = JSON.stringify({
+        ...envelope,
+        iterations: acceptedIterations,
+      });
+      await expect(
+        decryptBackupPayload(tampered, 'senha-backup')
+      ).rejects.toThrow(/Senha incorreta|corrompido/i);
     }
 
     // Envelope antigo sem o campo "iterations": usa o padrão (senha errada → erro de senha, não de formato).

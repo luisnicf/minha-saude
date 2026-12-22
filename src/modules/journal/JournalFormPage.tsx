@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useProfile } from '../profile/ProfileProvider';
 import { format, parseISO } from 'date-fns';
@@ -39,42 +39,86 @@ export function JournalFormPage() {
   const [tagsText, setTagsText] = useState('');
   const [moodEntryId, setMoodEntryId] = useState<string>('');
   const [moodOptions, setMoodOptions] = useState<MoodEntry[]>([]);
+  const [moodOptionsProfileId, setMoodOptionsProfileId] = useState<
+    string | null
+  >(null);
 
   const [loading, setLoading] = useState(true);
+  const [loadedFormTarget, setLoadedFormTarget] = useState<{
+    profileId: string;
+    id: string | undefined;
+  } | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const moods = await moodRepository.listEntries(undefined, activeProfileId);
-      setMoodOptions(moods);
-
-      if (id) {
-        const existing = await journalRepository.getById(id, activeProfileId);
-        if (!existing) {
-          setNotFound(true);
-          setErrorMessage('Anotação não encontrada.');
-          return;
-        }
-        setTitle(existing.title);
-        setContent(existing.content);
-        setRecordedAt(toLocalDateTime(existing.recorded_at));
-        setTagsText(existing.tagsList.join(', '));
-        setMoodEntryId(existing.mood_entry_id ?? '');
-      }
-    } catch (error) {
-      console.error('Erro ao carregar formulário do diário:', error);
-      setErrorMessage('Não foi possível carregar os dados da anotação.');
-    } finally {
-      setLoading(false);
-    }
-  }, [id, activeProfileId]);
+  const currentMoodOptions =
+    moodOptionsProfileId === activeProfileId ? moodOptions : [];
+  const currentMoodEntryId = currentMoodOptions.some(
+    (moodEntry) => moodEntry.id === moodEntryId
+  )
+    ? moodEntryId
+    : '';
+  const loadingForm =
+    loading ||
+    loadedFormTarget?.profileId !== activeProfileId ||
+    loadedFormTarget?.id !== id;
 
   useEffect(() => {
-    void Promise.resolve().then(() => loadData());
-  }, [loadData]);
+    let cancelled = false;
+
+    const loadData = async () => {
+      try {
+        const moods = await moodRepository.listEntries(
+          undefined,
+          activeProfileId
+        );
+        if (cancelled) return;
+        setNotFound(false);
+        setErrorMessage(null);
+        setMoodEntryId('');
+        setMoodOptions(moods);
+        setMoodOptionsProfileId(activeProfileId);
+
+        if (id) {
+          const existing = await journalRepository.getById(id, activeProfileId);
+          if (cancelled) return;
+          if (!existing) {
+            setNotFound(true);
+            setErrorMessage('Anotação não encontrada.');
+            return;
+          }
+          setTitle(existing.title);
+          setContent(existing.content);
+          setRecordedAt(toLocalDateTime(existing.recorded_at));
+          setTagsText(existing.tagsList.join(', '));
+          setMoodEntryId(
+            existing.mood_entry_id &&
+              moods.some((moodEntry) => moodEntry.id === existing.mood_entry_id)
+              ? existing.mood_entry_id
+              : ''
+          );
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setNotFound(false);
+          setMoodOptions([]);
+          setMoodOptionsProfileId(activeProfileId);
+          console.error('Erro ao carregar formulário do diário:', error);
+          setErrorMessage('Não foi possível carregar os dados da anotação.');
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadedFormTarget({ profileId: activeProfileId, id });
+          setLoading(false);
+        }
+      }
+    };
+
+    void Promise.resolve().then(loadData);
+    return () => {
+      cancelled = true;
+    };
+  }, [id, activeProfileId]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -103,7 +147,7 @@ export function JournalFormPage() {
         content: content.trim(),
         recorded_at: parsedDate.toISOString(),
         tags: parseTags(tagsText),
-        mood_entry_id: moodEntryId || null,
+        mood_entry_id: currentMoodEntryId || null,
       };
 
       if (isEditing && id) {
@@ -151,7 +195,7 @@ export function JournalFormPage() {
         </div>
       )}
 
-      {loading ? (
+      {loadingForm ? (
         <div className="h-56 animate-pulse rounded-xl bg-surface-container-low" />
       ) : notFound ? (
         <div className="rounded-xl bg-surface-container-low p-6 text-center shadow-soft">
@@ -234,12 +278,12 @@ export function JournalFormPage() {
               </label>
               <select
                 id="journal-mood-link"
-                value={moodEntryId}
+                value={currentMoodEntryId}
                 onChange={(e) => setMoodEntryId(e.target.value)}
                 className="mt-1.5 min-h-[48px] w-full rounded-xl border border-outline-variant bg-surface-container-lowest px-3.5 text-sm text-on-surface"
               >
                 <option value="">Sem vínculo de humor</option>
-                {moodOptions.map((m) => (
+                {currentMoodOptions.map((m) => (
                   <option key={m.id} value={m.id}>
                     {getMoodMeta(m.mood).label} —{' '}
                     {format(parseISO(m.recorded_at), 'dd/MM/yyyy HH:mm', {

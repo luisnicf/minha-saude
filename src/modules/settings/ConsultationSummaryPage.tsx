@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { format, isValid, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -38,6 +38,8 @@ import {
   specializedRepository,
   type SpecializedRecord,
 } from '../specialized/specializedRepository';
+import { filterCurrentMedications } from './medicationSummary';
+import { filterAppointmentsInSummaryPeriod } from './consultationSummary';
 
 function formatDecimalPt(val: number): string {
   return val.toFixed(1).replace('.', ',');
@@ -66,6 +68,9 @@ export function ConsultationSummaryPage() {
   const isNative = nativeFileService.isNative();
 
   const [loading, setLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [loadedProfileId, setLoadedProfileId] = useState<string | null>(null);
+  const summaryRequestRef = useRef(0);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
   const [daysRange, setDaysRange] = useState<30 | 60 | 90>(30);
@@ -95,7 +100,10 @@ export function ConsultationSummaryPage() {
   );
 
   const loadSummary = useCallback(async () => {
+    const requestId = ++summaryRequestRef.current;
     setLoading(true);
+    setSummaryError(null);
+    setLoadedProfileId(null);
     try {
       const [
         apptList,
@@ -126,13 +134,15 @@ export function ConsultationSummaryPage() {
         menstrualRepository.listCycles(activeProfileId),
         specializedRepository.listAllRecordsForProfile(activeProfileId),
       ]);
+      if (summaryRequestRef.current !== requestId) return;
 
-      const cutoff = Date.now() - daysRange * 24 * 60 * 60 * 1000;
+      const now = Date.now();
+      const cutoff = now - daysRange * 24 * 60 * 60 * 1000;
 
       setAppointments(
-        apptList.filter((a) => new Date(a.date_time).getTime() >= cutoff)
+        filterAppointmentsInSummaryPeriod(apptList, daysRange, now)
       );
-      setMedications(medList.filter((m) => m.is_active));
+      setMedications(filterCurrentMedications(medList));
       setExams(examList.slice(0, 10));
       setMoods(moodList);
       setSleeps(sleepList);
@@ -154,15 +164,26 @@ export function ConsultationSummaryPage() {
       setHealthPlans(planList);
       setMenstrualCycles(cycleList.slice(0, 6));
       setSpecializedRecords(specList.slice(0, 10));
+      setLoadedProfileId(activeProfileId);
     } catch (error) {
       console.error('Erro ao carregar resumo para consulta:', error);
+      if (summaryRequestRef.current === requestId) {
+        setSummaryError(
+          'Não foi possível carregar o resumo deste perfil. Tente novamente.'
+        );
+      }
     } finally {
-      setLoading(false);
+      if (summaryRequestRef.current === requestId) {
+        setLoading(false);
+      }
     }
   }, [daysRange, activeProfileId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadSummary());
+    return () => {
+      summaryRequestRef.current += 1;
+    };
   }, [loadSummary]);
 
   const physicalStats = useMemo(() => {
@@ -516,7 +537,18 @@ export function ConsultationSummaryPage() {
         ))}
       </div>
 
-      {loading ? (
+      {summaryError ? (
+        <div role="alert" className="rounded-xl bg-tint-coral p-4 text-sm text-coral">
+          <p>{summaryError}</p>
+          <button
+            type="button"
+            onClick={() => void loadSummary()}
+            className="mt-3 min-h-[44px] rounded-full bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground"
+          >
+            Tentar novamente
+          </button>
+        </div>
+      ) : loading || loadedProfileId !== activeProfileId ? (
         <div className="h-40 animate-pulse rounded-xl bg-surface-container-low" />
       ) : (
         <div className="space-y-4">

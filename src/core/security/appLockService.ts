@@ -81,10 +81,6 @@ async function setSetting(key: string, value: string): Promise<void> {
   );
 }
 
-async function deleteSetting(key: string): Promise<void> {
-  await db.run('DELETE FROM app_settings WHERE key = ?;', [key]);
-}
-
 async function setSettingTx(
   tx: TransactionClient,
   key: string,
@@ -96,6 +92,17 @@ async function setSettingTx(
      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
     [key, value, nowIso()]
   );
+}
+
+async function getSettingTx(
+  tx: TransactionClient,
+  key: string
+): Promise<string | null> {
+  const rows = await tx.query<{ value: string }>(
+    'SELECT value FROM app_settings WHERE key = ?;',
+    [key]
+  );
+  return rows[0]?.value ?? null;
 }
 
 async function deleteSettingTx(tx: TransactionClient, key: string): Promise<void> {
@@ -309,10 +316,10 @@ export const appLockService = {
 
   async resetFailedAttempts(): Promise<void> {
     monotonicLockoutUntilMs = 0;
-    await Promise.all([
-      deleteSetting(FAILED_ATTEMPTS_KEY),
-      deleteSetting(LOCKED_UNTIL_KEY),
-    ]);
+    await db.transaction(async (tx) => {
+      await deleteSettingTx(tx, FAILED_ATTEMPTS_KEY);
+      await deleteSettingTx(tx, LOCKED_UNTIL_KEY);
+    });
   },
 
   async setPin(pin: string, currentPin?: string): Promise<void> {
@@ -340,6 +347,11 @@ export const appLockService = {
     const digest = await derivePbkdf2Hash(pin, salt);
     // Atômico: salt e hash são gravados juntos ou nenhum dos dois (rollback).
     await db.transaction(async (tx) => {
+      if ((await getSettingTx(tx, PIN_HASH_KEY)) !== existingHash) {
+        throw new Error(
+          'As configurações de segurança mudaram em outra aba. Recarregue e tente novamente.'
+        );
+      }
       await setSettingTx(tx, PIN_SALT_KEY, salt);
       await setSettingTx(tx, PIN_HASH_KEY, digest);
       await deleteSettingTx(tx, FAILED_ATTEMPTS_KEY);
@@ -349,68 +361,89 @@ export const appLockService = {
   },
 
   async verifyPinDetailed(pin: string): Promise<PinVerifyResult> {
-    const remainingLockout = await this.getRemainingLockoutSeconds();
-    if (remainingLockout > 0) {
-      return { ok: false, lockoutSeconds: remainingLockout };
-    }
-
     if (!isValidSixDigitPin(pin)) {
       return { ok: false };
     }
 
-    const [storedHash, storedSalt] = await Promise.all([
-      getSetting(PIN_HASH_KEY),
-      getSetting(PIN_SALT_KEY),
-    ]);
-    if (!storedHash || !storedSalt) {
-      return { ok: false };
-    }
-
-    let matched = false;
-    let shouldUpgradeToPbkdf2 = false;
-
-    if (storedHash.startsWith(PBKDF2_PREFIX)) {
-      const parsed = parseStoredPbkdf2Hash(storedHash);
-      if (!parsed) {
-        // Credencial armazenada com parâmetros inválidos/adulterados: rejeita sem
-        // executar derivação custosa. O acesso é recuperável pelo fluxo seguro.
-        return { ok: false };
-      }
-      const candidate = await derivePbkdf2Hash(pin, storedSalt, parsed.iterations);
-      matched = constantTimeEquals(candidate, storedHash);
-    } else {
-      const candidate = await legacyHashPin(pin, storedSalt);
-      matched = constantTimeEquals(candidate, storedHash);
-      shouldUpgradeToPbkdf2 = matched;
-    }
-
-    if (matched) {
-      if (shouldUpgradeToPbkdf2) {
-        const upgraded = await derivePbkdf2Hash(pin, storedSalt);
-        await setSetting(PIN_HASH_KEY, upgraded);
-      }
-      await this.resetFailedAttempts();
-      return { ok: true };
-    }
-
-    const prevRaw = await getSetting(FAILED_ATTEMPTS_KEY);
-    const nextFailed = (Number(prevRaw) || 0) + 1;
-    await setSetting(FAILED_ATTEMPTS_KEY, String(nextFailed));
-
-    const lockoutDuration = computeLockoutDurationSeconds(nextFailed);
-    if (lockoutDuration > 0) {
-      monotonicLockoutUntilMs = getMonotonicNowMs() + lockoutDuration * 1000;
-      await setSetting(
-        LOCKED_UNTIL_KEY,
-        String(Date.now() + lockoutDuration * 1000)
+    let result: PinVerifyResult = { ok: false };
+    let nextLockoutUntilMs = 0;
+    await db.transaction(async (tx) => {
+      const monoRemainingMs =
+        monotonicLockoutUntilMs - getMonotonicNowMs();
+      const lockedUntilRaw = await getSettingTx(tx, LOCKED_UNTIL_KEY);
+      const lockedUntilMs = Number(lockedUntilRaw);
+      const wallRemainingMs = Number.isFinite(lockedUntilMs)
+        ? lockedUntilMs - Date.now()
+        : 0;
+      const remainingLockout = Math.max(
+        monoRemainingMs > 0 ? Math.ceil(monoRemainingMs / 1000) : 0,
+        wallRemainingMs > 0
+          ? Math.min(MAX_LOCKOUT_SECONDS, Math.ceil(wallRemainingMs / 1000))
+          : 0
       );
-      return { ok: false, lockoutSeconds: lockoutDuration };
-    }
+      if (remainingLockout > 0) {
+        result = { ok: false, lockoutSeconds: remainingLockout };
+        return;
+      }
 
-    return {
-      ok: false,
-      remainingAttempts: Math.max(0, 5 - nextFailed),
-    };
+      const storedHash = await getSettingTx(tx, PIN_HASH_KEY);
+      const storedSalt = await getSettingTx(tx, PIN_SALT_KEY);
+      if (!storedHash || !storedSalt) return;
+
+      let matched: boolean;
+      let shouldUpgradeToPbkdf2 = false;
+      if (storedHash.startsWith(PBKDF2_PREFIX)) {
+        const parsed = parseStoredPbkdf2Hash(storedHash);
+        if (!parsed) return;
+        const candidate = await derivePbkdf2Hash(
+          pin,
+          storedSalt,
+          parsed.iterations
+        );
+        matched = constantTimeEquals(candidate, storedHash);
+      } else {
+        const candidate = await legacyHashPin(pin, storedSalt);
+        matched = constantTimeEquals(candidate, storedHash);
+        shouldUpgradeToPbkdf2 = matched;
+      }
+
+      if (matched) {
+        if (shouldUpgradeToPbkdf2) {
+          await setSettingTx(
+            tx,
+            PIN_HASH_KEY,
+            await derivePbkdf2Hash(pin, storedSalt)
+          );
+        }
+        await deleteSettingTx(tx, FAILED_ATTEMPTS_KEY);
+        await deleteSettingTx(tx, LOCKED_UNTIL_KEY);
+        result = { ok: true };
+        return;
+      }
+
+      const failedAttempts =
+        (Number(await getSettingTx(tx, FAILED_ATTEMPTS_KEY)) || 0) + 1;
+      await setSettingTx(tx, FAILED_ATTEMPTS_KEY, String(failedAttempts));
+
+      const lockoutDuration = computeLockoutDurationSeconds(failedAttempts);
+      if (lockoutDuration > 0) {
+        nextLockoutUntilMs =
+          getMonotonicNowMs() + lockoutDuration * 1000;
+        await setSettingTx(
+          tx,
+          LOCKED_UNTIL_KEY,
+          String(Date.now() + lockoutDuration * 1000)
+        );
+        result = { ok: false, lockoutSeconds: lockoutDuration };
+        return;
+      }
+      result = {
+        ok: false,
+        remainingAttempts: Math.max(0, 5 - failedAttempts),
+      };
+    });
+    monotonicLockoutUntilMs = result.ok ? 0 : nextLockoutUntilMs;
+    return result;
   },
 
   async verifyPin(pin: string): Promise<boolean> {
@@ -437,6 +470,11 @@ export const appLockService = {
 
     // Atômico: nunca permanece hash sem salt (ou salt sem hash).
     await db.transaction(async (tx) => {
+      if ((await getSettingTx(tx, PIN_HASH_KEY)) !== existingHash) {
+        throw new Error(
+          'As configurações de segurança mudaram em outra aba. Recarregue e tente novamente.'
+        );
+      }
       await deleteSettingTx(tx, PIN_HASH_KEY);
       await deleteSettingTx(tx, PIN_SALT_KEY);
       await setSettingTx(tx, BIOMETRIC_ENABLED_KEY, '0');

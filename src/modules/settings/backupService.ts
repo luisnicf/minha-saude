@@ -13,8 +13,10 @@ import {
   encryptBackupPayload,
   isEncryptedBackupEnvelope,
 } from '../../core/security/backupCrypto';
+import { safeDeletePhysicalAttachments } from '../../core/storage/attachmentCleanupQueue';
 import { attachmentStorage } from '../../core/storage/attachmentStorage';
 import { nativeFileService } from '../../core/storage/nativeFileService';
+import { generateId } from '../../shared/utils/id';
 
 const PROFILE_TABLES = ['profiles', 'profile_modules'] as const;
 
@@ -53,7 +55,7 @@ const PHASE2_TABLES = [
 
 const SYSTEM_TABLES = ['notification_preferences', 'app_settings'] as const;
 
-export const CURRENT_BACKUP_SCHEMA_VERSION = 5;
+export const CURRENT_BACKUP_SCHEMA_VERSION = 6;
 
 const BACKUP_TABLES_V3 = [
   ...PROFILE_TABLES,
@@ -134,10 +136,12 @@ export interface BackupInspectionResult {
   recordsCount: number;
   filesCount: number;
   backupHasPin: boolean;
+  warnings: string[];
 }
 
 export interface ImportBackupOptions {
   restoreSecuritySettings?: boolean;
+  signal?: AbortSignal;
 }
 
 interface ValidatedBackupData {
@@ -148,6 +152,7 @@ interface ValidatedBackupData {
   attachmentMeta: Map<string, string>;
   backupHasPin: boolean;
   totalRecords: number;
+  warnings: string[];
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -224,8 +229,10 @@ export function sortAppointmentsTopologically(
 }
 
 async function validateAndNormalizeBackup(
-  rawJson: string
+  rawJson: string,
+  signal?: AbortSignal
 ): Promise<ValidatedBackupData> {
+  throwIfRestoreAborted(signal);
   let parsed: Partial<BackupPayload>;
   try {
     parsed = JSON.parse(rawJson) as Partial<BackupPayload>;
@@ -234,13 +241,15 @@ async function validateAndNormalizeBackup(
   }
 
   const version = parsed.schemaVersion;
+  throwIfRestoreAborted(signal);
   if (
     parsed.app !== 'Minha Saude' ||
     (version !== 1 &&
       version !== 2 &&
       version !== 3 &&
       version !== 4 &&
-      version !== 5) ||
+      version !== 5 &&
+      version !== 6) ||
     !parsed.tables ||
     typeof parsed.tables !== 'object' ||
     Array.isArray(parsed.tables)
@@ -249,7 +258,7 @@ async function validateAndNormalizeBackup(
   }
 
   const expectedTables =
-    version === 5
+    version === 6 || version === 5
       ? BACKUP_TABLES_V5
       : version === 4
         ? BACKUP_TABLES_V4
@@ -459,6 +468,7 @@ async function validateAndNormalizeBackup(
 
   // Valida nomes de colunas contra o esquema instalado
   for (const table of BACKUP_TABLES_V5) {
+    throwIfRestoreAborted(signal);
     const columns = await db.query<{ name: string }>(
       `PRAGMA table_info(${table});`
     );
@@ -489,6 +499,18 @@ async function validateAndNormalizeBackup(
     }
     attachmentMeta.set(filePath, String(row.file_name ?? 'anexo'));
   }
+
+  const missingAttachmentBlobs = normalizedTables.attachments.filter((row) => {
+    if (row.deleted_at) return false;
+    const filePath = typeof row.file_path === 'string' ? row.file_path.trim() : '';
+    return filePath.length > 0 && !Object.hasOwn(validBlobs, filePath);
+  });
+  if (missingAttachmentBlobs.length > 0 && version === CURRENT_BACKUP_SCHEMA_VERSION) {
+    throw new Error(
+      `Backup inconsistente: ${missingAttachmentBlobs.length} anexo(s) ativo(s) não possuem arquivo correspondente.`
+    );
+  }
+
   for (const storageKey of Object.keys(validBlobs)) {
     if (!attachmentMeta.has(storageKey)) {
       throw new Error('O backup contém um anexo sem registro correspondente.');
@@ -504,6 +526,13 @@ async function validateAndNormalizeBackup(
     totalRecords += normalizedTables[table].length;
   }
 
+  const warnings =
+    missingAttachmentBlobs.length > 0
+      ? [
+          `Backup legado v${version}: ${missingAttachmentBlobs.length} anexo(s) possuem metadados, mas não incluem o arquivo. Esses anexos serão restaurados sem o conteúdo binário.`,
+        ]
+      : [];
+
   return {
     schemaVersion: version,
     exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null,
@@ -512,7 +541,97 @@ async function validateAndNormalizeBackup(
     attachmentMeta,
     backupHasPin,
     totalRecords,
+    warnings,
   };
+}
+
+function throwIfRestoreAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new Error(
+      'A restauração foi interrompida ao atingir o limite de segurança. Verifique o estado dos dados antes de tentar novamente.'
+    );
+  }
+}
+
+function remapBackupAttachmentPaths(
+  tables: Record<TableNameV5, Record<string, unknown>[]>,
+  blobs: Record<string, AttachmentBlobBackup>,
+  attachmentMeta: Map<string, string>
+): Map<string, File> {
+  const pathMap = new Map<string, string>();
+  for (const originalPath of attachmentMeta.keys()) {
+    pathMap.set(originalPath, `backup_restore/${generateId()}`);
+  }
+
+  tables.attachments = tables.attachments.map((row) => {
+    const originalPath = String(row.file_path);
+    const restoredPath = pathMap.get(originalPath);
+    if (!restoredPath) {
+      throw new Error('Backup inconsistente: caminho de anexo não validado.');
+    }
+    return { ...row, file_path: restoredPath };
+  });
+
+  const files = new Map<string, File>();
+  for (const [originalPath, fileData] of Object.entries(blobs)) {
+    const restoredPath = pathMap.get(originalPath);
+    if (!restoredPath) {
+      throw new Error('O backup contém um anexo sem registro correspondente.');
+    }
+    files.set(
+      restoredPath,
+      base64ToFile(
+        fileData.base64,
+        attachmentMeta.get(originalPath) ?? 'anexo',
+        fileData.mimeType || 'application/octet-stream'
+      )
+    );
+  }
+  return files;
+}
+
+async function removeStagedRestoreFiles(
+  storageKeys: string[],
+  originalError: unknown
+): Promise<never> {
+  try {
+    const cleanup = await safeDeletePhysicalAttachments(storageKeys);
+    if (cleanup.failed.length > 0) {
+      throw new Error(
+        `Não foi possível remover todos os arquivos temporários: ${cleanup.failed.join(', ')}`
+      );
+    }
+  } catch (cleanupError) {
+    throw new AggregateError(
+      [originalError, cleanupError],
+      'A restauração falhou e a limpeza dos arquivos temporários também apresentou erro.'
+    );
+  }
+  throw originalError;
+}
+
+async function cleanupObsoleteAttachments(storageKeys: string[]): Promise<void> {
+  try {
+    const cleanup = await safeDeletePhysicalAttachments(storageKeys);
+    if (cleanup.failed.length > 0) {
+      console.error(
+        'Anexos obsoletos permaneceram na fila de limpeza recuperável:',
+        cleanup.failed
+      );
+    }
+  } catch (error) {
+    console.error('Não foi possível concluir a limpeza de anexos obsoletos:', error);
+  }
+}
+
+async function tryRescheduleRestoredNotifications(): Promise<boolean> {
+  try {
+    await rescheduleAllNotifications();
+    return true;
+  } catch (error) {
+    console.error('O backup foi restaurado, mas o reagendamento de notificações falhou:', error);
+    return false;
+  }
 }
 
 export const backupService = {
@@ -525,17 +644,24 @@ export const backupService = {
   },
 
   async exportAllData(options?: { password?: string }): Promise<string> {
-    const tables = {} as Record<TableNameV5, Record<string, unknown>[]>;
-
     const trimmedPassword = options?.password?.trim();
     const isEncrypted = Boolean(trimmedPassword);
 
-    for (const table of BACKUP_TABLES_V5) {
-      const sql = SOFT_DELETABLE_TABLES.has(table)
-        ? `SELECT * FROM ${table} WHERE deleted_at IS NULL;`
-        : `SELECT * FROM ${table};`;
-      tables[table] = await db.query<Record<string, unknown>>(sql);
-    }
+    const tables = await db.readSnapshot(async (tx) => {
+      const snapshot = {} as Record<TableNameV5, Record<string, unknown>[]>;
+      for (const table of BACKUP_TABLES_V5) {
+        const sql =
+          table === 'medications' ||
+          table === 'doctors' ||
+          table === 'locations'
+            ? `SELECT * FROM ${table};`
+            : SOFT_DELETABLE_TABLES.has(table)
+              ? `SELECT * FROM ${table} WHERE deleted_at IS NULL;`
+              : `SELECT * FROM ${table};`;
+        snapshot[table] = await tx.query<Record<string, unknown>>(sql);
+      }
+      return snapshot;
+    });
 
     // Preserva integridade referencial após excluir registros com soft-delete:
     // filtra filhos em cascata cujos pais foram excluídos e nulifica FKs opcionais
@@ -562,13 +688,59 @@ export const backupService = {
       );
     }
 
-    const activeDoctorIds = new Set(tables.doctors.map((r) => String(r.id)));
-    const activeLocationIds = new Set(tables.locations.map((r) => String(r.id)));
+    const doctorReferenceKeys = new Set(
+      [...tables.appointments, ...tables.medications, ...tables.exams]
+        .filter((row) => typeof row.doctor_id === 'string')
+        .map((row) => `${row.profile_id}:${row.doctor_id}`)
+    );
+    const locationReferenceKeys = new Set(
+      [...tables.appointments, ...tables.exams]
+        .filter((row) => typeof row.location_id === 'string')
+        .map((row) => `${row.profile_id}:${row.location_id}`)
+    );
+    tables.doctors = tables.doctors.filter(
+      (row) =>
+        !row.deleted_at ||
+        doctorReferenceKeys.has(`${row.profile_id}:${row.id}`)
+    );
+    tables.locations = tables.locations.filter(
+      (row) =>
+        !row.deleted_at ||
+        locationReferenceKeys.has(`${row.profile_id}:${row.id}`)
+    );
+    const doctorProfileKeys = new Set(
+      tables.doctors.map((row) => `${row.profile_id}:${row.id}`)
+    );
+    const locationProfileKeys = new Set(
+      tables.locations.map((row) => `${row.profile_id}:${row.id}`)
+    );
+    const activeDoctorIds = new Set(
+      tables.doctors
+        .filter((row) => !row.deleted_at)
+        .map((row) => String(row.id))
+    );
+    const activeLocationIds = new Set(
+      tables.locations
+        .filter((row) => !row.deleted_at)
+        .map((row) => String(row.id))
+    );
     const activeAppointmentIds = new Set(
       tables.appointments.map((r) => String(r.id))
     );
     const activeMoodIds = new Set(tables.mood_entries.map((r) => String(r.id)));
-    const activeMedIds = new Set(tables.medications.map((r) => String(r.id)));
+    const medicationsWithHistory = new Set(
+      tables.medication_logs.map((row) => String(row.medication_id))
+    );
+    tables.medications = tables.medications.filter(
+      (row) =>
+        !row.deleted_at || medicationsWithHistory.has(String(row.id))
+    );
+    const exportedMedicationProfiles = new Map(
+      tables.medications.map((row) => [
+        String(row.id),
+        String(row.profile_id),
+      ])
+    );
     const activeExamIds = new Set(tables.exams.map((r) => String(r.id)));
     const activeJournalIds = new Set(
       tables.journal_entries.map((r) => String(r.id))
@@ -579,11 +751,24 @@ export const backupService = {
 
     const keepIfActive = (val: unknown, validSet: Set<string>): unknown =>
       typeof val === 'string' && validSet.has(val) ? val : null;
+    const keepIfSameProfile = (
+      val: unknown,
+      profileId: unknown,
+      validSet: Set<string>
+    ): unknown =>
+      typeof val === 'string' &&
+      validSet.has(`${profileId}:${val}`)
+        ? val
+        : null;
 
     tables.appointments = tables.appointments.map((r) => ({
       ...r,
-      doctor_id: keepIfActive(r.doctor_id, activeDoctorIds),
-      location_id: keepIfActive(r.location_id, activeLocationIds),
+      doctor_id: keepIfSameProfile(r.doctor_id, r.profile_id, doctorProfileKeys),
+      location_id: keepIfSameProfile(
+        r.location_id,
+        r.profile_id,
+        locationProfileKeys
+      ),
       parent_appointment_id: keepIfActive(
         r.parent_appointment_id,
         activeAppointmentIds
@@ -591,10 +776,12 @@ export const backupService = {
     }));
     tables.medications = tables.medications.map((r) => ({
       ...r,
-      doctor_id: keepIfActive(r.doctor_id, activeDoctorIds),
+      doctor_id: keepIfSameProfile(r.doctor_id, r.profile_id, doctorProfileKeys),
     }));
-    tables.medication_logs = tables.medication_logs.filter((r) =>
-      activeMedIds.has(String(r.medication_id))
+    tables.medication_logs = tables.medication_logs.filter(
+      (r) =>
+        exportedMedicationProfiles.get(String(r.medication_id)) ===
+        String(r.profile_id)
     );
     tables.journal_entries = tables.journal_entries.map((r) => ({
       ...r,
@@ -602,8 +789,12 @@ export const backupService = {
     }));
     tables.exams = tables.exams.map((r) => ({
       ...r,
-      doctor_id: keepIfActive(r.doctor_id, activeDoctorIds),
-      location_id: keepIfActive(r.location_id, activeLocationIds),
+      doctor_id: keepIfSameProfile(r.doctor_id, r.profile_id, doctorProfileKeys),
+      location_id: keepIfSameProfile(
+        r.location_id,
+        r.profile_id,
+        locationProfileKeys
+      ),
       appointment_id: keepIfActive(r.appointment_id, activeAppointmentIds),
     }));
     tables.clinical_conditions = tables.clinical_conditions.map((r) => ({
@@ -670,13 +861,16 @@ export const backupService = {
       if (!storageKey) continue;
 
       const blob = await attachmentStorage.getFileBlob(storageKey, mimeType);
-      if (blob) {
-        const buffer = await blob.arrayBuffer();
-        attachmentBlobs[storageKey] = {
-          mimeType,
-          base64: arrayBufferToBase64(buffer),
-        };
+      if (!blob) {
+        throw new Error(
+          `Não foi possível gerar o backup: o arquivo do anexo "${String(row.file_name ?? storageKey)}" não foi encontrado no armazenamento local.`
+        );
       }
+      const buffer = await blob.arrayBuffer();
+      attachmentBlobs[storageKey] = {
+        mimeType,
+        base64: arrayBufferToBase64(buffer),
+      };
     }
 
     const payload: BackupPayload = {
@@ -705,41 +899,28 @@ export const backupService = {
       recordsCount: validated.totalRecords,
       filesCount: Object.keys(validated.validBlobs).length,
       backupHasPin: validated.backupHasPin,
+      warnings: validated.warnings,
     };
   },
 
   async importAllData(
     rawJson: string,
     options: ImportBackupOptions = {}
-  ): Promise<{ recordsCount: number; filesCount: number }> {
+  ): Promise<{
+    recordsCount: number;
+    filesCount: number;
+    notificationsRescheduled: boolean;
+  }> {
     const restoreSecuritySettings = options.restoreSecuritySettings === true;
-    const validated = await validateAndNormalizeBackup(rawJson);
+    const validated = await validateAndNormalizeBackup(rawJson, options.signal);
+    throwIfRestoreAborted(options.signal);
     const { normalizedTables, validBlobs, attachmentMeta } = validated;
-
-    // Preserva as configurações locais de segurança (PIN/biometria/auto-bloqueio)
-    // a menos que o usuário autorize explicitamente substituí-las.
-    const currentSecurityRows = restoreSecuritySettings
-      ? []
-      : await db.query<Record<string, unknown>>(
-          `SELECT key, value, updated_at FROM app_settings
-           WHERE key IN (${SECURITY_SETTING_KEYS.map(() => '?').join(', ')});`,
-          [...SECURITY_SETTING_KEYS]
-        );
-
-    const backupNonSecuritySettings = normalizedTables.app_settings.filter(
-      (row) => !SECURITY_KEY_SET.has(String(row.key ?? ''))
-    );
-
-    const finalAppSettings = restoreSecuritySettings
-      ? normalizedTables.app_settings
-      : [...backupNonSecuritySettings, ...currentSecurityRows];
 
     const tablesToWrite: Record<TableNameV5, Record<string, unknown>[]> = {
       ...normalizedTables,
-      app_settings: finalAppSettings,
+      app_settings: [...normalizedTables.app_settings],
     };
 
-    // Garante que active_profile_id aponte para um perfil existente no backup
     const validProfileIds = new Set(
       tablesToWrite.profiles
         .filter((p) => !p.deleted_at)
@@ -747,62 +928,65 @@ export const backupService = {
     );
     const firstValidProfileId =
       Array.from(validProfileIds)[0] ?? DEFAULT_PROFILE_ID;
-    tablesToWrite.app_settings = tablesToWrite.app_settings.map((row) => {
-      if (
-        row.key === 'active_profile_id' &&
-        !validProfileIds.has(String(row.value ?? ''))
-      ) {
-        return { ...row, value: firstValidProfileId };
-      }
-      return row;
-    });
+    tablesToWrite.app_settings = tablesToWrite.app_settings.map((row) =>
+      row.key === 'active_profile_id' &&
+      !validProfileIds.has(String(row.value ?? ''))
+        ? { ...row, value: firstValidProfileId }
+        : row
+    );
 
-    const currentAttachments = await db.query<{
-      file_path: string;
-      mime_type?: string;
-    }>('SELECT file_path, mime_type FROM attachments;');
-    const previousFiles = new Map<string, File>();
-    for (const attachment of currentAttachments) {
-      if (!attachment.file_path) continue;
-      const blob = await attachmentStorage.getFileBlob(
-        attachment.file_path,
-        attachment.mime_type ?? 'application/octet-stream'
-      );
-      if (blob) {
-        previousFiles.set(
-          attachment.file_path,
-          new File([blob], 'backup-restore-safety-copy', { type: blob.type })
-        );
-      }
-    }
-
-    const nextFiles = new Map<string, File>();
-    for (const [storageKey, fileData] of Object.entries(validBlobs)) {
-      nextFiles.set(
-        storageKey,
-        base64ToFile(
-          fileData.base64,
-          attachmentMeta.get(storageKey) ?? 'anexo',
-          fileData.mimeType || 'application/octet-stream'
-        )
-      );
-    }
-
-    const touchedKeys = new Set([
-      ...previousFiles.keys(),
-      ...nextFiles.keys(),
-    ]);
-
+    const stagedFiles = remapBackupAttachmentPaths(
+      tablesToWrite,
+      validBlobs,
+      attachmentMeta
+    );
+    const stagedPaths = Array.from(stagedFiles.keys());
     try {
-      for (const [storageKey, file] of nextFiles) {
+      for (const [storageKey, file] of stagedFiles) {
+        throwIfRestoreAborted(options.signal);
         await attachmentStorage.saveFile(storageKey, file);
+        throwIfRestoreAborted(options.signal);
       }
+    } catch (error) {
+      return removeStagedRestoreFiles(stagedPaths, error);
+    }
 
-      let recordsCount = 0;
+    let recordsCount = 0;
+    let obsoleteAttachmentPaths: string[] = [];
+    try {
       await db.transaction(async (tx) => {
+        throwIfRestoreAborted(options.signal);
         // Adia validação de FKs até o COMMIT, protegendo autorreferências
         // (ex.: appointments.parent_appointment_id) sem desativar integridade.
         await tx.exec('PRAGMA defer_foreign_keys = ON;');
+        obsoleteAttachmentPaths = (
+          await tx.query<{ file_path: string }>(
+            'SELECT file_path FROM attachments;'
+          )
+        )
+          .map((attachment) => attachment.file_path)
+          .filter(Boolean);
+
+        // Preserva as configurações locais de segurança salvo autorização explícita.
+        const currentSecurityRows = restoreSecuritySettings
+          ? []
+          : await tx.query<Record<string, unknown>>(
+              `SELECT key, value, updated_at FROM app_settings
+               WHERE key IN (${SECURITY_SETTING_KEYS.map(() => '?').join(', ')});`,
+              [...SECURITY_SETTING_KEYS]
+            );
+        const backupNonSecuritySettings = normalizedTables.app_settings.filter(
+          (row) => !SECURITY_KEY_SET.has(String(row.key ?? ''))
+        );
+        tablesToWrite.app_settings = restoreSecuritySettings
+          ? normalizedTables.app_settings
+          : [...backupNonSecuritySettings, ...currentSecurityRows];
+        tablesToWrite.app_settings = tablesToWrite.app_settings.map((row) =>
+          row.key === 'active_profile_id' &&
+          !validProfileIds.has(String(row.value ?? ''))
+            ? { ...row, value: firstValidProfileId }
+            : row
+        );
 
         for (const table of [...BACKUP_TABLES_V5].reverse()) {
           await tx.run(`DELETE FROM ${table};`);
@@ -810,6 +994,7 @@ export const backupService = {
 
         for (const table of BACKUP_TABLES_V5) {
           for (const row of tablesToWrite[table]) {
+            throwIfRestoreAborted(options.signal);
             const columns = Object.keys(row);
             const placeholders = columns.map(() => '?').join(', ');
             const values = columns.map((column) => row[column]);
@@ -820,32 +1005,19 @@ export const backupService = {
             recordsCount += 1;
           }
         }
+        throwIfRestoreAborted(options.signal);
       });
-
-      for (const attachment of currentAttachments) {
-        if (
-          attachment.file_path &&
-          !attachmentMeta.has(attachment.file_path)
-        ) {
-          await attachmentStorage.deleteFile(attachment.file_path);
-        }
-      }
-
-      // Reagenda notificações de medicamentos, consultas e check-ins restaurados
-      await rescheduleAllNotifications();
-
-      return { recordsCount, filesCount: nextFiles.size };
     } catch (error) {
-      for (const storageKey of touchedKeys) {
-        const previous = previousFiles.get(storageKey);
-        if (previous) {
-          await attachmentStorage.saveFile(storageKey, previous);
-        } else {
-          await attachmentStorage.deleteFile(storageKey);
-        }
-      }
-      throw error;
+      return removeStagedRestoreFiles(stagedPaths, error);
     }
+
+    await cleanupObsoleteAttachments(obsoleteAttachmentPaths);
+    const notificationsRescheduled = await tryRescheduleRestoredNotifications();
+    return {
+      recordsCount,
+      filesCount: stagedFiles.size,
+      notificationsRescheduled,
+    };
   },
 
   /**
@@ -856,8 +1028,13 @@ export const backupService = {
    */
   async recoverAccessWithBackup(
     plainBackupJson: string,
-    newPin: string
-  ): Promise<{ recordsCount: number; filesCount: number }> {
+    newPin: string,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<{
+    recordsCount: number;
+    filesCount: number;
+    notificationsRescheduled: boolean;
+  }> {
     if (isEncryptedBackupEnvelope(plainBackupJson)) {
       throw new Error(
         'Backup criptografado: informe a senha de criptografia antes de recuperar o acesso.'
@@ -867,7 +1044,11 @@ export const backupService = {
       throw new Error('A nova senha deve conter exatamente 6 dígitos numéricos.');
     }
 
-    const validated = await validateAndNormalizeBackup(plainBackupJson);
+    const validated = await validateAndNormalizeBackup(
+      plainBackupJson,
+      options.signal
+    );
+    throwIfRestoreAborted(options.signal);
     const { normalizedTables, validBlobs, attachmentMeta } = validated;
     const now = new Date().toISOString();
 
@@ -888,60 +1069,42 @@ export const backupService = {
     );
     const firstValidProfileId =
       Array.from(validProfileIds)[0] ?? DEFAULT_PROFILE_ID;
-    tablesToWrite.app_settings = tablesToWrite.app_settings.map((row) => {
-      if (
-        row.key === 'active_profile_id' &&
-        !validProfileIds.has(String(row.value ?? ''))
-      ) {
-        return { ...row, value: firstValidProfileId };
-      }
-      return row;
-    });
+    tablesToWrite.app_settings = tablesToWrite.app_settings.map((row) =>
+      row.key === 'active_profile_id' &&
+      !validProfileIds.has(String(row.value ?? ''))
+        ? { ...row, value: firstValidProfileId }
+        : row
+    );
 
-    const currentAttachments = await db.query<{
-      file_path: string;
-      mime_type?: string;
-    }>('SELECT file_path, mime_type FROM attachments;');
-    const previousFiles = new Map<string, File>();
-    for (const attachment of currentAttachments) {
-      if (!attachment.file_path) continue;
-      const blob = await attachmentStorage.getFileBlob(
-        attachment.file_path,
-        attachment.mime_type ?? 'application/octet-stream'
-      );
-      if (blob) {
-        previousFiles.set(
-          attachment.file_path,
-          new File([blob], 'backup-recovery-safety-copy', { type: blob.type })
-        );
-      }
-    }
-
-    const nextFiles = new Map<string, File>();
-    for (const [storageKey, fileData] of Object.entries(validBlobs)) {
-      nextFiles.set(
-        storageKey,
-        base64ToFile(
-          fileData.base64,
-          attachmentMeta.get(storageKey) ?? 'anexo',
-          fileData.mimeType || 'application/octet-stream'
-        )
-      );
-    }
-
-    const touchedKeys = new Set([
-      ...previousFiles.keys(),
-      ...nextFiles.keys(),
-    ]);
-
+    const stagedFiles = remapBackupAttachmentPaths(
+      tablesToWrite,
+      validBlobs,
+      attachmentMeta
+    );
+    const stagedPaths = Array.from(stagedFiles.keys());
     try {
-      for (const [storageKey, file] of nextFiles) {
+      for (const [storageKey, file] of stagedFiles) {
+        throwIfRestoreAborted(options.signal);
         await attachmentStorage.saveFile(storageKey, file);
+        throwIfRestoreAborted(options.signal);
       }
+    } catch (error) {
+      return removeStagedRestoreFiles(stagedPaths, error);
+    }
 
-      let recordsCount = 0;
+    let recordsCount = 0;
+    let obsoleteAttachmentPaths: string[] = [];
+    try {
       await db.transaction(async (tx) => {
+        throwIfRestoreAborted(options.signal);
         await tx.exec('PRAGMA defer_foreign_keys = ON;');
+        obsoleteAttachmentPaths = (
+          await tx.query<{ file_path: string }>(
+            'SELECT file_path FROM attachments;'
+          )
+        )
+          .map((attachment) => attachment.file_path)
+          .filter(Boolean);
 
         for (const table of [...BACKUP_TABLES_V5].reverse()) {
           await tx.run(`DELETE FROM ${table};`);
@@ -949,6 +1112,7 @@ export const backupService = {
 
         for (const table of BACKUP_TABLES_V5) {
           for (const row of tablesToWrite[table]) {
+            throwIfRestoreAborted(options.signal);
             const columns = Object.keys(row);
             const placeholders = columns.map(() => '?').join(', ');
             const values = columns.map((column) => row[column]);
@@ -959,42 +1123,49 @@ export const backupService = {
             recordsCount += 1;
           }
         }
+        throwIfRestoreAborted(options.signal);
       });
-
-      for (const attachment of currentAttachments) {
-        if (
-          attachment.file_path &&
-          !attachmentMeta.has(attachment.file_path)
-        ) {
-          await attachmentStorage.deleteFile(attachment.file_path);
-        }
-      }
-
-      await appLockService.resetFailedAttempts();
-      await nativeFileService.cleanupExportCache();
-      await rescheduleAllNotifications();
-
-      return { recordsCount, filesCount: nextFiles.size };
     } catch (error) {
-      for (const storageKey of touchedKeys) {
-        const previous = previousFiles.get(storageKey);
-        if (previous) {
-          await attachmentStorage.saveFile(storageKey, previous);
-        } else {
-          await attachmentStorage.deleteFile(storageKey);
-        }
-      }
-      throw error;
+      return removeStagedRestoreFiles(stagedPaths, error);
     }
+
+    await cleanupObsoleteAttachments(obsoleteAttachmentPaths);
+    try {
+      await appLockService.resetFailedAttempts();
+    } catch (error) {
+      console.error(
+        'O backup foi restaurado, mas não foi possível limpar as tentativas de PIN:',
+        error
+      );
+    }
+    try {
+      await nativeFileService.cleanupExportCache();
+    } catch (error) {
+      console.error(
+        'O backup foi restaurado, mas não foi possível limpar o cache de exportação:',
+        error
+      );
+    }
+    const notificationsRescheduled = await tryRescheduleRestoredNotifications();
+    return {
+      recordsCount,
+      filesCount: stagedFiles.size,
+      notificationsRescheduled,
+    };
   },
 
   async clearAllData(): Promise<void> {
-    const currentAttachments = await db.query<{ file_path: string }>(
-      'SELECT file_path FROM attachments;'
-    );
-
+    let obsoleteAttachmentPaths: string[] = [];
     const reverseOrder = [...BACKUP_TABLES_V5].reverse();
     await db.transaction(async (tx) => {
+      obsoleteAttachmentPaths = (
+        await tx.query<{ file_path: string }>(
+          'SELECT file_path FROM attachments;'
+        )
+      )
+        .map((attachment) => attachment.file_path)
+        .filter(Boolean);
+
       for (const table of reverseOrder) {
         await tx.run(`DELETE FROM ${table};`);
       }
@@ -1019,11 +1190,7 @@ export const backupService = {
     });
 
     // Só remove os binários locais, cache temporário e cancela notificações após a transação confirmar
-    for (const att of currentAttachments) {
-      if (att.file_path) {
-        await attachmentStorage.deleteFile(att.file_path);
-      }
-    }
+    await cleanupObsoleteAttachments(obsoleteAttachmentPaths);
 
     await appLockService.resetFailedAttempts();
     await nativeFileService.cleanupExportCache();

@@ -1,6 +1,6 @@
 const ENCRYPTED_FORMAT = 'minha-saude-encrypted-v1';
 const DEFAULT_PBKDF2_ITERATIONS = 150_000;
-export const BACKUP_PBKDF2_MIN_ITERATIONS = 10_000;
+export const BACKUP_PBKDF2_MIN_ITERATIONS = 100_000;
 export const BACKUP_PBKDF2_MAX_ITERATIONS = 1_000_000;
 
 export interface EncryptedBackupEnvelope {

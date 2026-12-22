@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   classifyAttachmentPreviewKind,
   MAX_ATTACHMENT_SIZE_BYTES,
   validateAttachmentFile,
 } from '../../core/storage/attachmentValidation';
+import { getNewExamDefaults } from './types';
 import {
   normalizeRouterBase,
   shouldUseHashRouter,
@@ -17,18 +18,55 @@ vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => false },
 }));
 
+const mockFiles = vi.hoisted(() => new Map<string, File>());
+
 vi.mock('../../core/storage/attachmentStorage', () => ({
   attachmentStorage: {
-    saveFile: vi.fn(async () => undefined),
-    getFileBlob: vi.fn(async () => null),
-    deleteFile: vi.fn(async () => undefined),
+    saveFile: vi.fn(async (storageKey: string, file: File) => {
+      mockFiles.set(storageKey, file);
+    }),
+    getFileBlob: vi.fn(async (storageKey: string) => {
+      const file = mockFiles.get(storageKey);
+      return file ? new Blob([await file.arrayBuffer()], { type: file.type }) : null;
+    }),
+    deleteFile: vi.fn(async (storageKey: string) => {
+      mockFiles.delete(storageKey);
+    }),
   },
   formatFileSize: (b: number) => `${b} B`,
 }));
 
 import { db } from '../../core/database/connection';
+import { attachmentStorage } from '../../core/storage/attachmentStorage';
+import {
+  getPendingAttachmentDeletions,
+} from '../../core/storage/attachmentCleanupQueue';
+import { appointmentsRepository } from '../appointments/repository';
 import { profilesRepository } from '../profile/repository';
 import { examsRepository } from './repository';
+
+beforeEach(async () => {
+  mockFiles.clear();
+  vi.mocked(attachmentStorage.saveFile)
+    .mockReset()
+    .mockImplementation(async (storageKey, file) => {
+      mockFiles.set(storageKey, file);
+    });
+  vi.mocked(attachmentStorage.getFileBlob)
+    .mockReset()
+    .mockImplementation(async (storageKey) => {
+      const file = mockFiles.get(storageKey);
+      return file
+        ? new Blob([await file.arrayBuffer()], { type: file.type })
+        : null;
+    });
+  vi.mocked(attachmentStorage.deleteFile)
+    .mockReset()
+    .mockImplementation(async (storageKey) => {
+      mockFiles.delete(storageKey);
+    });
+  await db.initialize();
+});
 
 describe('Validação de anexos e preview — Sprint 2C', () => {
   it('aceita PDF e imagens suportadas dentro do limite de 15 MB', () => {
@@ -105,6 +143,14 @@ describe('Validação de anexos e preview — Sprint 2C', () => {
 });
 
 describe('Isolamento por perfil em exames — Sprint 2C', () => {
+  it('inicia exames novos como solicitados e sem datas de realização ou solicitação', () => {
+    expect(getNewExamDefaults()).toEqual({
+      status: 'solicitado',
+      requested_at: '',
+      performed_at: '',
+    });
+  });
+
   it('impede getById, update e delete de exames de outro perfil', async () => {
     await db.initialize();
     const profileA = await profilesRepository.createProfile({
@@ -131,12 +177,14 @@ describe('Isolamento por perfil em exames — Sprint 2C', () => {
     expect(fetchedByB).toBeNull();
 
     // Tentativa de update pelo Perfil B não altera registro do Perfil A
-    await examsRepository.update(
-      created.id,
-      { name: 'Tentativa Indevida', status: 'realizado' },
-      [],
-      profileB.id
-    );
+    await expect(
+      examsRepository.update(
+        created.id,
+        { name: 'Tentativa Indevida', status: 'realizado' },
+        [],
+        profileB.id
+      )
+    ).rejects.toThrow('Exame não encontrado neste perfil.');
     const stillOriginal = await examsRepository.getById(
       created.id,
       profileA.id
@@ -152,6 +200,241 @@ describe('Isolamento por perfil em exames — Sprint 2C', () => {
     // Delete pelo Perfil A funciona
     await examsRepository.delete(created.id, profileA.id);
     expect(await examsRepository.getById(created.id, profileA.id)).toBeNull();
+  });
+
+  it('update retorna erro explícito para exame inexistente sem alterar dados', async () => {
+    const profile = await profilesRepository.createProfile({
+      name: 'Perfil sem exame',
+    });
+
+    await expect(
+      examsRepository.update(
+        'exame-inexistente',
+        { name: 'Não deve ser inserido', status: 'realizado' },
+        [],
+        profile.id
+      )
+    ).rejects.toThrow('Exame não encontrado neste perfil.');
+  });
+
+  it('rejeita vínculos de exame com entidades pertencentes a outro perfil', async () => {
+    const profileA = await profilesRepository.createProfile({
+      name: 'Perfil A para vínculos',
+    });
+    const profileB = await profilesRepository.createProfile({
+      name: 'Perfil B para vínculos',
+    });
+    const doctor = await appointmentsRepository.createDoctor({
+      name: 'Médico A',
+      profile_id: profileA.id,
+    });
+    const location = await appointmentsRepository.createLocation({
+      name: 'Local A',
+      type: 'clinica',
+      profile_id: profileA.id,
+    });
+    const appointment = await appointmentsRepository.createAppointment({
+      title: 'Consulta A',
+      date_time: '2026-12-22T10:00:00.000Z',
+      profile_id: profileA.id,
+    });
+
+    await expect(
+      examsRepository.create({
+        name: 'Exame B',
+        status: 'solicitado',
+        doctor_id: doctor.id,
+        profile_id: profileB.id,
+      })
+    ).rejects.toThrow('O registro relacionado não foi encontrado');
+    await expect(
+      examsRepository.create({
+        name: 'Exame B',
+        status: 'solicitado',
+        location_id: location.id,
+        profile_id: profileB.id,
+      })
+    ).rejects.toThrow('O registro relacionado não foi encontrado');
+    await expect(
+      examsRepository.create({
+        name: 'Exame B',
+        status: 'solicitado',
+        appointment_id: appointment.id,
+        profile_id: profileB.id,
+      })
+    ).rejects.toThrow('O registro relacionado não foi encontrado');
+    const exam = await examsRepository.create({
+      name: 'Exame B editável',
+      status: 'solicitado',
+      profile_id: profileB.id,
+    });
+    await expect(
+      examsRepository.update(
+        exam.id,
+        {
+          name: 'Exame B editado',
+          status: 'solicitado',
+          doctor_id: doctor.id,
+        },
+        [],
+        profileB.id
+      )
+    ).rejects.toThrow('O registro relacionado não foi encontrado');
+  });
+
+  it('preserva nomes de profissionais e locais excluídos no histórico de exames', async () => {
+    const profile = await profilesRepository.createProfile({
+      name: 'Perfil para relações históricas',
+    });
+    const doctor = await appointmentsRepository.createDoctor({
+      name: 'Médica histórica',
+      profile_id: profile.id,
+    });
+    const location = await appointmentsRepository.createLocation({
+      name: 'Clínica histórica',
+      type: 'clinica',
+      profile_id: profile.id,
+    });
+    const exam = await examsRepository.create({
+      name: 'Exame histórico',
+      status: 'solicitado',
+      doctor_id: doctor.id,
+      location_id: location.id,
+      profile_id: profile.id,
+    });
+
+    await appointmentsRepository.deleteDoctor(doctor.id, profile.id);
+    await appointmentsRepository.deleteLocation(location.id, profile.id);
+    await examsRepository.update(
+      exam.id,
+      {
+        name: 'Exame histórico atualizado',
+        status: 'solicitado',
+        doctor_id: doctor.id,
+        location_id: location.id,
+      },
+      [],
+      profile.id
+    );
+
+    expect(await appointmentsRepository.listDoctors(profile.id)).toHaveLength(0);
+    expect(await appointmentsRepository.listLocations(profile.id)).toHaveLength(0);
+    expect(await examsRepository.getById(exam.id, profile.id)).toMatchObject({
+      doctor_id: doctor.id,
+      doctor_name: 'Médica histórica',
+      location_id: location.id,
+      location_name: 'Clínica histórica',
+    });
+  });
+
+  it('criação com falha no segundo arquivo não deixa exame ou blob parcial', async () => {
+    const profile = await profilesRepository.createProfile({
+      name: 'Perfil para anexos parciais',
+    });
+    vi.mocked(attachmentStorage.saveFile)
+      .mockImplementationOnce(async (storageKey, file) => {
+        mockFiles.set(storageKey, file);
+      })
+      .mockRejectedValueOnce(new Error('Falha simulada ao salvar arquivo'));
+
+    await expect(
+      examsRepository.create(
+        { name: 'Exame parcial', status: 'solicitado', profile_id: profile.id },
+        [
+          new File(['um'], 'um.pdf', { type: 'application/pdf' }),
+          new File(['dois'], 'dois.pdf', { type: 'application/pdf' }),
+        ]
+      )
+    ).rejects.toThrow('Falha simulada ao salvar arquivo');
+
+    expect(await examsRepository.listExams(profile.id)).toHaveLength(0);
+    expect(mockFiles.size).toBe(0);
+  });
+
+  it('update transacional preserva o exame e limpa novos arquivos se o banco falhar', async () => {
+    const profile = await profilesRepository.createProfile({
+      name: 'Perfil para update transacional',
+    });
+    const exam = await examsRepository.create({
+      name: 'Nome original',
+      status: 'solicitado',
+      profile_id: profile.id,
+    });
+    const transactionSpy = vi
+      .spyOn(db, 'transaction')
+      .mockRejectedValueOnce(new Error('Falha simulada na transação'));
+
+    try {
+      await expect(
+        examsRepository.update(
+          exam.id,
+          { name: 'Nome novo', status: 'realizado' },
+          [new File(['novo'], 'novo.pdf', { type: 'application/pdf' })],
+          profile.id
+        )
+      ).rejects.toThrow('Falha simulada na transação');
+    } finally {
+      transactionSpy.mockRestore();
+    }
+
+    expect((await examsRepository.getById(exam.id, profile.id))?.name).toBe(
+      'Nome original'
+    );
+    expect(mockFiles.size).toBe(0);
+  });
+
+  it('falha na exclusão do banco preserva anexos físicos', async () => {
+    const profile = await profilesRepository.createProfile({
+      name: 'Perfil para delete transacional',
+    });
+    const exam = await examsRepository.create(
+      { name: 'Exame com anexo', status: 'solicitado', profile_id: profile.id },
+      [new File(['anexo'], 'exame.pdf', { type: 'application/pdf' })]
+    );
+    const attachment = (await examsRepository.getById(exam.id, profile.id))!
+      .attachments[0];
+    const transactionSpy = vi
+      .spyOn(db, 'transaction')
+      .mockRejectedValueOnce(new Error('Falha simulada na transação'));
+
+    try {
+      await expect(examsRepository.delete(exam.id, profile.id)).rejects.toThrow(
+        'Falha simulada na transação'
+      );
+    } finally {
+      transactionSpy.mockRestore();
+    }
+
+    expect(mockFiles.has(attachment.file_path)).toBe(true);
+    expect(await examsRepository.getById(exam.id, profile.id)).not.toBeNull();
+  });
+
+  it('falha ao apagar blob é registrada para limpeza recuperável', async () => {
+    const profile = await profilesRepository.createProfile({
+      name: 'Perfil para cleanup recuperável',
+    });
+    const exam = await examsRepository.create(
+      { name: 'Exame com cleanup pendente', status: 'solicitado', profile_id: profile.id },
+      [new File(['anexo'], 'exame.pdf', { type: 'application/pdf' })]
+    );
+    const attachment = (await examsRepository.getById(exam.id, profile.id))!
+      .attachments[0];
+    vi.mocked(attachmentStorage.deleteFile).mockRejectedValueOnce(
+      new Error('Falha simulada ao apagar arquivo')
+    );
+
+    await examsRepository.removeAttachment(attachment, profile.id);
+
+    expect(
+      await db.query(
+        'SELECT id FROM attachments WHERE id = ? AND deleted_at IS NULL;',
+        [attachment.id]
+      )
+    ).toHaveLength(0);
+    expect(await getPendingAttachmentDeletions()).toContain(
+      attachment.file_path
+    );
+    expect(mockFiles.has(attachment.file_path)).toBe(true);
   });
 });
 

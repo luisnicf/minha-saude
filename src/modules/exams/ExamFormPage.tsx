@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { format } from 'date-fns';
 import { ArrowLeft, Paperclip, Save, Trash2 } from 'lucide-react';
 import { suppressAutoLockTemporarily } from '../../core/security/appLockProvider';
 import { formatFileSize } from '../../core/storage/attachmentStorage';
@@ -18,13 +17,10 @@ import { useProfile } from '../profile/ProfileProvider';
 import { examsRepository } from './repository';
 import {
   EXAM_CATEGORIES,
+  getNewExamDefaults,
   type ExamAttachment,
   type ExamStatus,
 } from './types';
-
-function todayDateInput(): string {
-  return format(new Date(), 'yyyy-MM-dd');
-}
 
 export function ExamFormPage() {
   const { id } = useParams<{ id: string }>();
@@ -38,9 +34,10 @@ export function ExamFormPage() {
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState(EXAM_CATEGORIES[0]);
-  const [status, setStatus] = useState<ExamStatus>('resultado_disponivel');
-  const [requestedAt, setRequestedAt] = useState('');
-  const [performedAt, setPerformedAt] = useState(() => todayDateInput());
+  const initialValues = getNewExamDefaults();
+  const [status, setStatus] = useState<ExamStatus>(initialValues.status);
+  const [requestedAt, setRequestedAt] = useState(initialValues.requested_at);
+  const [performedAt, setPerformedAt] = useState(initialValues.performed_at);
   const [doctorId, setDoctorId] = useState('');
   const [locationId, setLocationId] = useState('');
   const [appointmentId, setAppointmentId] = useState('');

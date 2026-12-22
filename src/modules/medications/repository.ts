@@ -8,6 +8,7 @@ import {
 } from '../../shared/utils/profileScope';
 import {
   isSosFrequency,
+  normalizeMedicationInput,
   type Medication,
   type MedicationLog,
   type MedicationLogStatus,
@@ -83,7 +84,9 @@ export const medicationsRepository = {
         m.*,
         d.name AS doctor_name
       FROM medications m
-      LEFT JOIN doctors d ON m.doctor_id = d.id AND d.deleted_at IS NULL
+      LEFT JOIN doctors d
+        ON m.doctor_id = d.id
+        AND d.profile_id = m.profile_id
       WHERE m.deleted_at IS NULL AND m.profile_id = ?
       ORDER BY m.is_active DESC, m.name ASC;`,
       [activeProfileId]
@@ -98,7 +101,9 @@ export const medicationsRepository = {
         m.*,
         d.name AS doctor_name
       FROM medications m
-      LEFT JOIN doctors d ON m.doctor_id = d.id AND d.deleted_at IS NULL
+      LEFT JOIN doctors d
+        ON m.doctor_id = d.id
+        AND d.profile_id = m.profile_id
       WHERE m.id = ? AND m.profile_id = ? AND m.deleted_at IS NULL;`,
       [id, activeProfileId]
     );
@@ -123,9 +128,8 @@ export const medicationsRepository = {
     const id = generateId();
     const activeProfileId = await resolveProfileId(data.profile_id);
     await assertOptionalRecordOwnedByProfile('doctors', data.doctor_id, activeProfileId);
-    const cleanSchedules = isSosFrequency(data.frequency)
-      ? []
-      : [...new Set(data.schedules.filter(Boolean))].sort();
+    const normalized = normalizeMedicationInput(data);
+    const cleanSchedules = normalized.schedules;
     const schedulesJson = JSON.stringify(cleanSchedules);
 
     await db.run(
@@ -136,14 +140,14 @@ export const medicationsRepository = {
       [
         id,
         activeProfileId,
-        data.name.trim(),
+        normalized.name,
         data.presentation?.trim() || null,
-        data.dosage.trim(),
+        normalized.dosage,
         data.route?.trim() || null,
-        data.frequency,
+        normalized.frequency,
         schedulesJson,
-        data.start_date,
-        data.end_date || null,
+        normalized.start_date,
+        normalized.end_date,
         data.doctor_id || null,
         data.is_active ? 1 : 0,
         data.notes?.trim() || null,
@@ -154,26 +158,26 @@ export const medicationsRepository = {
 
     await notificationService.scheduleMedicationReminders({
       id,
-      name: data.name.trim(),
-      dosage: data.dosage.trim(),
-      frequency: data.frequency,
+      name: normalized.name,
+      dosage: normalized.dosage,
+      frequency: normalized.frequency,
       schedules: cleanSchedules,
-      start_date: data.start_date,
-      end_date: data.end_date || null,
+      start_date: normalized.start_date,
+      end_date: normalized.end_date,
       is_active: data.is_active,
     });
 
     return {
       id,
-      name: data.name.trim(),
+      name: normalized.name,
       presentation: data.presentation?.trim() || null,
-      dosage: data.dosage.trim(),
+      dosage: normalized.dosage,
       route: data.route?.trim() || null,
-      frequency: data.frequency,
+      frequency: normalized.frequency,
       schedules: schedulesJson,
       schedulesList: cleanSchedules,
-      start_date: data.start_date,
-      end_date: data.end_date || null,
+      start_date: normalized.start_date,
+      end_date: normalized.end_date,
       doctor_id: data.doctor_id || null,
       is_active: data.is_active,
       notes: data.notes?.trim() || null,
@@ -203,9 +207,8 @@ export const medicationsRepository = {
     const activeProfileId = await resolveProfileId(profileId);
     await assertRecordOwnedByProfile('medications', id, activeProfileId);
     await assertOptionalRecordOwnedByProfile('doctors', data.doctor_id, activeProfileId);
-    const cleanSchedules = isSosFrequency(data.frequency)
-      ? []
-      : [...new Set(data.schedules.filter(Boolean))].sort();
+    const normalized = normalizeMedicationInput(data);
+    const cleanSchedules = normalized.schedules;
     const schedulesJson = JSON.stringify(cleanSchedules);
 
     await db.run(
@@ -224,14 +227,14 @@ export const medicationsRepository = {
         updated_at = ?
       WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
-        data.name.trim(),
+        normalized.name,
         data.presentation?.trim() || null,
-        data.dosage.trim(),
+        normalized.dosage,
         data.route?.trim() || null,
-        data.frequency,
+        normalized.frequency,
         schedulesJson,
-        data.start_date,
-        data.end_date || null,
+        normalized.start_date,
+        normalized.end_date,
         data.doctor_id || null,
         data.is_active ? 1 : 0,
         data.notes?.trim() || null,
@@ -243,12 +246,12 @@ export const medicationsRepository = {
 
     await notificationService.scheduleMedicationReminders({
       id,
-      name: data.name.trim(),
-      dosage: data.dosage.trim(),
-      frequency: data.frequency,
+      name: normalized.name,
+      dosage: normalized.dosage,
+      frequency: normalized.frequency,
       schedules: cleanSchedules,
-      start_date: data.start_date,
-      end_date: data.end_date || null,
+      start_date: normalized.start_date,
+      end_date: normalized.end_date,
       is_active: data.is_active,
     });
   },
@@ -354,7 +357,7 @@ export const medicationsRepository = {
           taken_at = ?,
           notes = ?,
           updated_at = ?
-        WHERE id = ? AND profile_id = ?;`,
+        WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
         [
           data.status,
           data.status === 'tomado' ? now : null,
@@ -367,8 +370,10 @@ export const medicationsRepository = {
     } else {
       await db.run(
         `INSERT INTO medication_logs (
-          id, profile_id, medication_id, scheduled_for, taken_at, status, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          id, profile_id, medication_id, scheduled_for, taken_at, status, notes,
+          medication_name_snapshot, medication_dosage_snapshot,
+          medication_frequency_snapshot, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           generateId(),
           activeProfileId,
@@ -377,6 +382,9 @@ export const medicationsRepository = {
           data.status === 'tomado' ? now : null,
           data.status,
           data.notes?.trim() || null,
+          data.medication.name,
+          data.medication.dosage,
+          data.medication.frequency,
           now,
           now,
         ]
@@ -411,8 +419,10 @@ export const medicationsRepository = {
 
     await db.run(
       `INSERT INTO medication_logs (
-        id, profile_id, medication_id, scheduled_for, taken_at, status, notes, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 'tomado', ?, ?, ?);`,
+        id, profile_id, medication_id, scheduled_for, taken_at, status, notes,
+        medication_name_snapshot, medication_dosage_snapshot,
+        medication_frequency_snapshot, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, 'tomado', ?, ?, ?, ?, ?, ?);`,
       [
         generateId(),
         activeProfileId,
@@ -420,6 +430,9 @@ export const medicationsRepository = {
         data.taken_at,
         data.taken_at,
         formattedNotes,
+        data.medication.name,
+        data.medication.dosage,
+        data.medication.frequency,
         now,
         now,
       ]
@@ -431,12 +444,17 @@ export const medicationsRepository = {
     return db.query<MedicationLog>(
       `SELECT
         l.*,
-        m.name AS medication_name,
-        m.dosage AS medication_dosage,
-        m.frequency AS medication_frequency
+        l.medication_name_snapshot AS medication_name,
+        l.medication_dosage_snapshot AS medication_dosage,
+        l.medication_frequency_snapshot AS medication_frequency
       FROM medication_logs l
-      INNER JOIN medications m ON l.medication_id = m.id
-      WHERE l.deleted_at IS NULL AND m.deleted_at IS NULL AND l.profile_id = ?
+      WHERE l.deleted_at IS NULL
+        AND l.profile_id = ?
+        AND EXISTS (
+          SELECT 1 FROM medications owned_medication
+          WHERE owned_medication.id = l.medication_id
+            AND owned_medication.profile_id = l.profile_id
+        )
       ORDER BY COALESCE(l.taken_at, l.scheduled_for) DESC
       LIMIT ?;`,
       [activeProfileId, limit]

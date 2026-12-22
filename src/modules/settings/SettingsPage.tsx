@@ -448,7 +448,11 @@ export function SettingsPage() {
       ]);
 
       setStatusMessage(
-        `Backup restaurado: ${res.recordsCount} registros e ${res.filesCount} anexos. Lembretes locais atualizados.`
+        `Backup restaurado: ${res.recordsCount} registros e ${res.filesCount} anexos. ${
+          res.notificationsRescheduled
+            ? 'Lembretes locais atualizados.'
+            : 'Não foi possível atualizar os lembretes; eles serão sincronizados novamente ao abrir o aplicativo.'
+        }`
       );
     } catch (error) {
       console.error('Erro ao restaurar backup:', error);
@@ -1217,6 +1221,11 @@ export function SettingsPage() {
                   {pendingImport.inspection.filesCount} anexo(s)
                 </strong>
               </p>
+              {pendingImport.inspection.warnings.map((warning) => (
+                <p key={warning} role="alert" className="text-coral">
+                  {warning}
+                </p>
+              ))}
             </div>
 
             <div className="space-y-2 rounded-lg bg-surface-container-low p-3 text-xs text-on-surface-variant">

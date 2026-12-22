@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { profilesRepository } from './repository';
+import { updateProfileScopedState } from './profileOperation';
 import type {
   Profile,
   ProfileAvatarAccent,
@@ -21,6 +22,7 @@ interface ProfileContextValue {
   activeProfileId: string;
   modules: ProfileModulePreference[];
   loading: boolean;
+  profileError: string | null;
   switchProfile: (profileId: string) => Promise<void>;
   createProfile: (input: {
     name: string;
@@ -48,35 +50,46 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const [modules, setModules] = useState<ProfileModulePreference[]>([]);
   const [initializing, setInitializing] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const switchSeqRef = useRef<number>(0);
-
-  const loadModules = useCallback(async (profileId: string, seq: number) => {
-    const prefs = await profilesRepository.listModulesForProfile(profileId);
-    if (switchSeqRef.current === seq) {
-      setModules(prefs);
-    }
-  }, []);
+  const activeProfileIdRef = useRef<string>('');
 
   const fetchProfiles = useCallback(async () => {
     const seq = ++switchSeqRef.current;
+    activeProfileIdRef.current = '';
+    setProfileError(null);
     try {
       const [list, currentId] = await Promise.all([
         profilesRepository.listProfiles(),
         profilesRepository.getActiveProfileId(),
       ]);
       if (switchSeqRef.current !== seq) return;
+      if (!list.some((profile) => profile.id === currentId)) {
+        throw new Error('O perfil ativo não está disponível.');
+      }
+      const prefs = await profilesRepository.listModulesForProfile(currentId);
+      if (switchSeqRef.current !== seq) return;
       setProfiles(list);
+      activeProfileIdRef.current = currentId;
       setActiveProfileIdState(currentId);
-      await loadModules(currentId, seq);
+      setModules(prefs);
+      setProfileError(null);
     } catch (error) {
       console.error('Erro ao carregar perfis:', error);
+      if (switchSeqRef.current === seq) {
+        setProfileError(
+          error instanceof Error
+            ? error.message
+            : 'Não foi possível carregar o perfil ativo.'
+        );
+      }
     } finally {
       if (switchSeqRef.current === seq) {
         setLoading(false);
         setInitializing(false);
       }
     }
-  }, [loadModules]);
+  }, []);
 
   const refreshProfiles = useCallback(async () => {
     setLoading(true);
@@ -91,18 +104,39 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     async (profileId: string) => {
       const seq = ++switchSeqRef.current;
       setLoading(true);
+      setProfileError(null);
+      setModules([]);
+      activeProfileIdRef.current = '';
+      setActiveProfileIdState('');
       try {
+        if (!profiles.some((profile) => profile.id === profileId)) {
+          throw new Error('O perfil selecionado não está disponível.');
+        }
+        const prefs = await profilesRepository.listModulesForProfile(profileId);
+        if (switchSeqRef.current !== seq) return;
         await profilesRepository.setActiveProfileId(profileId);
         if (switchSeqRef.current !== seq) return;
+        activeProfileIdRef.current = profileId;
         setActiveProfileIdState(profileId);
-        await loadModules(profileId, seq);
+        setModules(prefs);
+        setProfileError(null);
+      } catch (error) {
+        console.error('Erro ao trocar perfil:', error);
+        if (switchSeqRef.current === seq) {
+          setProfileError(
+            error instanceof Error
+              ? error.message
+              : 'Não foi possível carregar o perfil selecionado.'
+          );
+        }
+        throw error;
       } finally {
         if (switchSeqRef.current === seq) {
           setLoading(false);
         }
       }
     },
-    [loadModules]
+    [profiles]
   );
 
   const createProfile = useCallback(
@@ -146,18 +180,32 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const setModuleEnabled = useCallback(
     async (moduleKey: string, enabled: boolean) => {
       const seq = switchSeqRef.current;
-      await profilesRepository.setModuleEnabled(
-        activeProfileId,
-        moduleKey,
-        enabled
+      const profileId = activeProfileId;
+      if (!profileId) {
+        throw new Error('Nenhum perfil ativo está disponível.');
+      }
+      const isCurrent = (requestedProfileId: string) =>
+        switchSeqRef.current === seq &&
+        activeProfileIdRef.current === requestedProfileId;
+      await updateProfileScopedState(
+        profileId,
+        isCurrent,
+        () =>
+          profilesRepository.setModuleEnabled(
+            profileId,
+            moduleKey,
+            enabled
+          ),
+        (requestedProfileId) =>
+          profilesRepository.listModulesForProfile(requestedProfileId),
+        setModules
       );
-      await loadModules(activeProfileId, seq);
     },
-    [activeProfileId, loadModules]
+    [activeProfileId]
   );
 
   const activeProfile = useMemo(
-    () => profiles.find((p) => p.id === activeProfileId) ?? profiles[0] ?? null,
+    () => profiles.find((p) => p.id === activeProfileId) ?? null,
     [profiles, activeProfileId]
   );
 
@@ -168,6 +216,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       activeProfileId,
       modules,
       loading,
+      profileError,
       switchProfile,
       createProfile,
       updateProfile,
@@ -181,6 +230,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       activeProfileId,
       modules,
       loading,
+      profileError,
       switchProfile,
       createProfile,
       updateProfile,
@@ -190,11 +240,30 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     ]
   );
 
-  if (initializing || !activeProfileId) {
+  if (initializing || loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background p-6 text-on-background">
         <div className="rounded-xl bg-surface-container-low px-5 py-4 text-sm font-medium text-on-surface-variant shadow-soft">
           Carregando perfil ativo...
+        </div>
+      </div>
+    );
+  }
+
+  if (profileError || !activeProfile) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6 text-on-background">
+        <div className="max-w-md rounded-xl bg-surface-container-low px-5 py-4 text-sm text-on-surface shadow-soft">
+          <p role="alert">
+            {profileError ?? 'Não foi possível confirmar o perfil ativo.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void refreshProfiles()}
+            className="mt-3 min-h-[44px] rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+          >
+            Tentar novamente
+          </button>
         </div>
       </div>
     );

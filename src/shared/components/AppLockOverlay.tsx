@@ -34,7 +34,7 @@ import {
   OnboardingCanvas,
   OnboardingGlassCard,
 } from '../../modules/onboarding/components/OnboardingShell';
-import { useBodyScrollLock } from './Modal';
+import { useBodyScrollLock, useModalFocus } from './Modal';
 
 const AccessRecoveryModal = lazy(() =>
   import('../../modules/onboarding/AccessRecoveryModal').then((m) => ({
@@ -65,6 +65,7 @@ export function AppLockOverlay() {
   const [prefsStatus, setPrefsStatus] = useState<PreferencesStatus>('loading');
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const [autoBiometric] = useState(() => createAutoBiometricCoordinator());
   // Guarda síncrona: impede senha e biometria simultâneas (estado React é assíncrono).
   const [attemptGuard] = useState(() => createExclusiveGuard());
@@ -83,6 +84,7 @@ export function AppLockOverlay() {
   const overlayVisible = isLocked && settings.hasPin;
 
   useBodyScrollLock(overlayVisible);
+  useModalFocus(overlayVisible, dialogRef, inputRef);
 
   // Carrega preferência "Lembrar de mim" e perfis locais (sem armazenar senhas)
   useEffect(() => {
@@ -261,7 +263,7 @@ export function AppLockOverlay() {
       recoveryOpen,
     });
     if (shouldStart) {
-      void handleBiometric();
+      void Promise.resolve().then(handleBiometric);
     }
   }, [
     autoBiometric,
@@ -280,6 +282,7 @@ export function AppLockOverlay() {
 
   return createPortal(
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Acesso ao prontuário"
@@ -350,7 +353,7 @@ export function AppLockOverlay() {
                   Senha de acesso
                 </label>
                 <div
-                  aria-label={`${pin.length} de 6 dígitos informados`}
+                  aria-hidden="true"
                   className="flex items-center gap-1.5"
                 >
                   {[0, 1, 2, 3, 4, 5].map((idx) => {
@@ -391,7 +394,9 @@ export function AppLockOverlay() {
                       setStatusMsg(null);
                     }}
                     placeholder="••••••"
-                    aria-describedby="lock-pin-feedback"
+                    aria-describedby="lock-pin-description lock-pin-feedback"
+                    aria-invalid={Boolean(errorMsg)}
+                    aria-errormessage={errorMsg ? 'lock-pin-feedback' : undefined}
                     className="min-h-[48px] w-full rounded-[16px] border border-[#DCE5DF] bg-[#F7FAF8]/90 pl-10 pr-10 font-mono text-lg font-medium tracking-[0.22em] text-[#083D2D] placeholder:text-[#6E7F78] transition-colors duration-150 focus:border-[#005139] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#005139]/20 disabled:opacity-50"
                   />
                   <button
@@ -423,25 +428,47 @@ export function AppLockOverlay() {
                 )}
               </div>
 
+              <p
+                id="lock-pin-description"
+                className="text-[11px] text-[#4A5C55]"
+              >
+                Digite os 6 dígitos da senha.
+              </p>
+              <p
+                className="sr-only"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {pin.length} de 6 dígitos informados.
+              </p>
+
               {/* Feedback de erro, bloqueio ou status */}
-              {(errorMsg || lockoutSeconds > 0 || statusMsg) && (
-                <p
-                  id="lock-pin-feedback"
-                  role={errorMsg ? 'alert' : 'status'}
-                  className={`text-xs font-medium ${
-                    errorMsg
-                      ? 'text-[#BA1A1A]'
-                      : lockoutSeconds > 0
-                        ? 'text-[#A66E14]'
-                        : 'text-[#4A5C55]'
-                  }`}
-                >
-                  {errorMsg ??
-                    (lockoutSeconds > 0
-                      ? `Aguarde ${lockoutSeconds}s para tentar novamente.`
-                      : statusMsg)}
-                </p>
-              )}
+              <p
+                id="lock-pin-feedback"
+                role={errorMsg ? 'alert' : 'status'}
+                aria-live={errorMsg ? 'assertive' : 'polite'}
+                aria-atomic="true"
+                className={`text-xs font-medium ${
+                  errorMsg
+                    ? 'text-[#BA1A1A]'
+                    : lockoutSeconds > 0
+                        ? 'text-[#9B6510]'
+                      : 'text-[#4A5C55]'
+                }`}
+              >
+                {errorMsg ??
+                  (lockoutSeconds > 0 ? (
+                    <>
+                      Acesso temporariamente bloqueado.
+                      <span aria-hidden="true">
+                        {' '}
+                        Aguarde {lockoutSeconds}s para tentar novamente.
+                      </span>
+                    </>
+                  ) : (
+                    statusMsg ?? ''
+                  ))}
+              </p>
 
               {/* Opção Lembrar de mim (memoriza apenas o perfil selecionado, preservando a autenticação) */}
               <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-xs font-medium text-[#4A5C55]">

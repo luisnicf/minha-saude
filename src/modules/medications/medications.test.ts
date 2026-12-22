@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  classifyMedicationClinicalGroup,
   getSuggestedSchedulesForFrequency,
   isSosFrequency,
+  normalizeMedicationInput,
   SOS_FREQUENCY_LABEL,
 } from './types';
 
@@ -32,5 +34,60 @@ describe('medications SOS & frequency helpers', () => {
     expect(
       getSuggestedSchedulesForFrequency('Horários personalizados')
     ).toBeNull();
+  });
+
+  it('classifica medicamentos vencidos, pausados e vigentes sem sobreposição', () => {
+    expect(
+      classifyMedicationClinicalGroup(
+        { is_active: true, end_date: '2026-12-21' },
+        '2026-12-22'
+      )
+    ).toBe('encerrado');
+    expect(
+      classifyMedicationClinicalGroup(
+        { is_active: false, end_date: null },
+        '2026-12-22'
+      )
+    ).toBe('suspenso');
+    expect(
+      classifyMedicationClinicalGroup(
+        { is_active: true, end_date: null },
+        '2026-12-22'
+      )
+    ).toBe('em_uso');
+  });
+
+  it('valida e normaliza dados de medicamento diretamente no domínio', () => {
+    expect(() =>
+      normalizeMedicationInput({
+        name: ' ',
+        dosage: '1 comprimido',
+        frequency: 'Diário',
+        schedules: ['08:00'],
+        start_date: '2026-12-22',
+      })
+    ).toThrow('Informe o nome do medicamento.');
+    expect(() =>
+      normalizeMedicationInput({
+        name: 'Medicamento',
+        dosage: '1 comprimido',
+        frequency: 'Diário',
+        schedules: ['25:00'],
+        start_date: '2026-12-22',
+      })
+    ).toThrow('Informe horários válidos no formato HH:MM.');
+    expect(
+      normalizeMedicationInput({
+        name: ' Medicamento ',
+        dosage: ' 1 comprimido ',
+        frequency: SOS_FREQUENCY_LABEL,
+        schedules: [],
+        start_date: '2026-12-22',
+      })
+    ).toMatchObject({
+      name: 'Medicamento',
+      dosage: '1 comprimido',
+      schedules: [],
+    });
   });
 });

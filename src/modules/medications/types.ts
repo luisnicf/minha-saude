@@ -23,9 +23,12 @@ export interface Medication {
 export interface MedicationLog {
   id: string;
   medication_id: string;
-  medication_name?: string;
-  medication_dosage?: string;
-  medication_frequency?: string;
+  medication_name?: string | null;
+  medication_dosage?: string | null;
+  medication_frequency?: string | null;
+  medication_name_snapshot?: string | null;
+  medication_dosage_snapshot?: string | null;
+  medication_frequency_snapshot?: string | null;
   scheduled_for: string;
   taken_at?: string | null;
   status: MedicationLogStatus;
@@ -79,6 +82,77 @@ export function isSosFrequency(frequency?: string | null): boolean {
   if (!frequency) return false;
   const normalized = frequency.toLowerCase();
   return normalized.includes('sos') || normalized.includes('se necessário');
+}
+
+export interface MedicationInput {
+  name: string;
+  dosage: string;
+  frequency: string;
+  schedules: string[];
+  start_date: string;
+  end_date?: string | null;
+}
+
+function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return (
+    !Number.isNaN(parsed.getTime()) &&
+    parsed.toISOString().slice(0, 10) === value
+  );
+}
+
+export function normalizeMedicationInput(data: MedicationInput): MedicationInput {
+  const name = data.name.trim();
+  const dosage = data.dosage.trim();
+  const frequency = data.frequency.trim();
+  const startDate = data.start_date.trim();
+  const endDate = data.end_date?.trim() || null;
+  if (!Array.isArray(data.schedules) && !isSosFrequency(frequency)) {
+    throw new Error('Informe horários válidos no formato HH:MM.');
+  }
+  const schedules = isSosFrequency(frequency)
+    ? []
+    : [...new Set(data.schedules.map((time) => time.trim()).filter(Boolean))].sort();
+
+  if (!name) {
+    throw new Error('Informe o nome do medicamento.');
+  }
+  if (!dosage) {
+    throw new Error('Informe a dose ou concentração.');
+  }
+  if (!frequency) {
+    throw new Error('Informe a frequência do medicamento.');
+  }
+  if (!isValidIsoDate(startDate)) {
+    throw new Error('Informe uma data de início válida.');
+  }
+  if (endDate && !isValidIsoDate(endDate)) {
+    throw new Error('Informe uma data de término válida.');
+  }
+  if (endDate && endDate < startDate) {
+    throw new Error('A data de término não pode ser anterior à data de início.');
+  }
+  if (!isSosFrequency(frequency) && schedules.length === 0) {
+    throw new Error(
+      'Adicione ao menos um horário programado ou selecione "Se necessário (SOS)".'
+    );
+  }
+  if (
+    !isSosFrequency(frequency) &&
+    schedules.some((time) => !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))
+  ) {
+    throw new Error('Informe horários válidos no formato HH:MM.');
+  }
+
+  return {
+    name,
+    dosage,
+    frequency,
+    schedules,
+    start_date: startDate,
+    end_date: endDate,
+  };
 }
 
 export function getLocalTodayIsoDate(referenceMs: number = Date.now()): string {

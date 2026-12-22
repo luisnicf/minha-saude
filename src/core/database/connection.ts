@@ -7,17 +7,28 @@ import {
 import initSqlJs, { Database as SqlJsDatabase, type SqlValue } from 'sql.js';
 import sqlWasmUrl from 'sql.js/dist/sql-wasm.wasm?url';
 import { MIGRATIONS } from './migrations';
+import { beginCriticalServiceWorkerOperation } from '../pwa/registerServiceWorker';
 
 const DB_NAME = 'minha_saude_db';
 const IDB_NAME = 'minha_saude_web_store';
 const IDB_STORE = 'sqlite_files';
+const DB_REVISION_KEY = `${DB_NAME}:revision`;
+const DB_LOCK_NAME = `${IDB_NAME}:${DB_NAME}`;
+
+interface StoredWebDbSnapshot {
+  bytes: Uint8Array | null;
+  revision: number;
+}
+
+type CrossContextLockMode = 'shared' | 'exclusive';
 
 export type WebStorageErrorCode =
   | 'QUOTA_EXCEEDED'
   | 'IDB_UNAVAILABLE'
   | 'IDB_WRITE_FAILED'
   | 'IDB_READ_FAILED'
-  | 'DB_CORRUPTED';
+  | 'DB_CORRUPTED'
+  | 'CONCURRENT_WRITE';
 
 export type PersistentStorageStatus =
   | 'unknown'
@@ -187,98 +198,108 @@ function sanitizeParams(params: unknown[]): SqlValue[] {
 }
 
 export async function loadWebDbBytes(): Promise<Uint8Array | null> {
-  if (isHeadlessTestWithoutIndexedDb()) return null;
-
-  const database = await openWebIndexedDb();
-  return new Promise((resolve, reject) => {
-    try {
-      const tx = database.transaction(IDB_STORE, 'readonly');
-      const getReq = tx.objectStore(IDB_STORE).get(DB_NAME);
-      getReq.onsuccess = () => {
-        const raw = getReq.result;
-        database.close();
-        if (raw === undefined || raw === null) {
-          resolve(null);
-          return;
-        }
-        if (raw instanceof Uint8Array) {
-          if (raw.byteLength === 0) {
-            reject(
-              new WebStorageError(
-                'DB_CORRUPTED',
-                'Os dados locais armazenados estão vazios ou corrompidos.'
-              )
-            );
-            return;
-          }
-          resolve(raw);
-          return;
-        }
-        if (raw instanceof ArrayBuffer) {
-          if (raw.byteLength === 0) {
-            reject(
-              new WebStorageError(
-                'DB_CORRUPTED',
-                'Os dados locais armazenados estão vazios ou corrompidos.'
-              )
-            );
-            return;
-          }
-          resolve(new Uint8Array(raw));
-          return;
-        }
-        reject(
-          new WebStorageError(
-            'DB_CORRUPTED',
-            'Formato inesperado encontrado no banco de dados local.'
-          )
-        );
-      };
-      getReq.onerror = () => {
-        const err = getReq.error;
-        database.close();
-        reject(
-          new WebStorageError(
-            'IDB_READ_FAILED',
-            'Não foi possível ler o banco de dados salvo no navegador.',
-            err
-          )
-        );
-      };
-      tx.onabort = () => {
-        const err = tx.error;
-        database.close();
-        reject(
-          new WebStorageError(
-            'IDB_READ_FAILED',
-            'A leitura do armazenamento local foi interrompida.',
-            err
-          )
-        );
-      };
-    } catch (error) {
-      database.close();
-      reject(
-        new WebStorageError(
-          'IDB_READ_FAILED',
-          'Falha inesperada ao acessar o banco de dados local.',
-          error
-        )
-      );
-    }
-  });
+  return (await loadWebDbSnapshot()).bytes;
 }
 
-export async function saveWebDbBytes(bytes: Uint8Array): Promise<void> {
-  if (isHeadlessTestWithoutIndexedDb()) return;
+async function loadWebDbSnapshot(): Promise<StoredWebDbSnapshot> {
+  if (isHeadlessTestWithoutIndexedDb()) {
+    return { bytes: null, revision: 0 };
+  }
 
   const database = await openWebIndexedDb();
   return new Promise((resolve, reject) => {
     let settled = false;
+    const fail = (code: WebStorageErrorCode, message: string, error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      database.close();
+      reject(new WebStorageError(code, message, error));
+    };
+    try {
+      const tx = database.transaction(IDB_STORE, 'readonly');
+      const store = tx.objectStore(IDB_STORE);
+      const getReq = store.get(DB_NAME);
+      const revisionReq = store.get(DB_REVISION_KEY);
+      let raw: unknown;
+      let revisionRaw: unknown;
+      let dbRead = false;
+      let revisionRead = false;
+      const finish = () => {
+        if (!dbRead || !revisionRead || settled) return;
+        let bytes: Uint8Array | null = null;
+        if (raw !== undefined && raw !== null) {
+          if (raw instanceof Uint8Array) {
+            bytes = raw;
+          } else if (raw instanceof ArrayBuffer) {
+            bytes = new Uint8Array(raw);
+          } else {
+            fail('DB_CORRUPTED', 'Formato inesperado encontrado no banco de dados local.');
+            return;
+          }
+          if (bytes.byteLength === 0) {
+            fail('DB_CORRUPTED', 'Os dados locais armazenados estão vazios ou corrompidos.');
+            return;
+          }
+        }
+        const revision = revisionRaw === undefined ? 0 : Number(revisionRaw);
+        if (!Number.isSafeInteger(revision) || revision < 0) {
+          fail('DB_CORRUPTED', 'A revisão do banco de dados local está inválida.');
+          return;
+        }
+        settled = true;
+        database.close();
+        resolve({ bytes, revision });
+      };
+      getReq.onsuccess = () => {
+        raw = getReq.result;
+        dbRead = true;
+        finish();
+      };
+      revisionReq.onsuccess = () => {
+        revisionRaw = revisionReq.result;
+        revisionRead = true;
+        finish();
+      };
+      getReq.onerror = () =>
+        fail('IDB_READ_FAILED', 'Não foi possível ler o banco de dados salvo no navegador.', getReq.error);
+      revisionReq.onerror = () =>
+        fail('IDB_READ_FAILED', 'Não foi possível ler a revisão do banco salvo no navegador.', revisionReq.error);
+      tx.onerror = () =>
+        fail('IDB_READ_FAILED', 'Não foi possível ler o banco de dados salvo no navegador.', tx.error);
+      tx.onabort = () => {
+        fail('IDB_READ_FAILED', 'A leitura do armazenamento local foi interrompida.', tx.error);
+      };
+    } catch (error) {
+      fail('IDB_READ_FAILED', 'Falha inesperada ao acessar o banco de dados local.', error);
+    }
+  });
+}
+
+export async function saveWebDbBytes(
+  bytes: Uint8Array,
+  expectedRevision?: number
+): Promise<number> {
+  if (isHeadlessTestWithoutIndexedDb()) return 0;
+
+  const database = await openWebIndexedDb();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let conflict = false;
+    let nextRevision = 0;
     const fail = (err: unknown) => {
       if (settled) return;
       settled = true;
       database.close();
+      if (conflict) {
+        reject(
+          new WebStorageError(
+            'CONCURRENT_WRITE',
+            'Outra aba atualizou o banco durante esta operação. A alteração atual não foi gravada; atualize os dados e tente novamente.',
+            err
+          )
+        );
+        return;
+      }
       if (isQuotaExceededError(err)) {
         reject(
           new WebStorageError(
@@ -300,16 +321,45 @@ export async function saveWebDbBytes(bytes: Uint8Array): Promise<void> {
 
     try {
       const tx = database.transaction(IDB_STORE, 'readwrite');
-      const putReq = tx.objectStore(IDB_STORE).put(bytes, DB_NAME);
-      putReq.onerror = () => fail(putReq.error);
+      const store = tx.objectStore(IDB_STORE);
+      const revisionReq = store.get(DB_REVISION_KEY);
+      revisionReq.onsuccess = () => {
+        const currentRevision =
+          revisionReq.result === undefined ? 0 : Number(revisionReq.result);
+        if (
+          !Number.isSafeInteger(currentRevision) ||
+          currentRevision < 0
+        ) {
+          fail(
+            new WebStorageError(
+              'DB_CORRUPTED',
+              'A revisão do banco de dados local está inválida.'
+            )
+          );
+          tx.abort();
+          return;
+        }
+        if (
+          expectedRevision !== undefined &&
+          currentRevision !== expectedRevision
+        ) {
+          conflict = true;
+          tx.abort();
+          return;
+        }
+        nextRevision = currentRevision + 1;
+        store.put(bytes, DB_NAME);
+        store.put(nextRevision, DB_REVISION_KEY);
+      };
+      revisionReq.onerror = () => fail(revisionReq.error);
       tx.oncomplete = () => {
         if (settled) return;
         settled = true;
         database.close();
-        resolve();
+        resolve(nextRevision);
       };
-      tx.onerror = () => fail(tx.error ?? putReq.error);
-      tx.onabort = () => fail(tx.error ?? putReq.error);
+      tx.onerror = () => fail(tx.error);
+      tx.onabort = () => fail(tx.error);
     } catch (error) {
       fail(error);
     }
@@ -323,6 +373,7 @@ async function deleteWebDbBytes(): Promise<void> {
     try {
       const tx = database.transaction(IDB_STORE, 'readwrite');
       tx.objectStore(IDB_STORE).delete(DB_NAME);
+      tx.objectStore(IDB_STORE).delete(DB_REVISION_KEY);
       tx.oncomplete = () => {
         database.close();
         resolve();
@@ -371,17 +422,21 @@ export interface TransactionClient {
   exec: (sql: string) => Promise<void>;
 }
 
+export type SnapshotClient = Pick<TransactionClient, 'query'>;
+
 export type PersistenceErrorListener = (error: WebStorageError | null) => void;
 
-class DatabaseService {
+export class DatabaseService {
   private nativeSqlite: SQLiteConnection | null = null;
   private nativeDb: SQLiteDBConnection | null = null;
   private webDb: SqlJsDatabase | null = null;
+  private webDatabaseConstructor: typeof SqlJsDatabase | null = null;
   private initPromise: Promise<void> | null = null;
   private isNative = Capacitor.isNativePlatform();
   private transactionActive = false;
   private transactionQueue: Promise<void> = Promise.resolve();
   private persistQueue: Promise<void> = Promise.resolve();
+  private persistedRevision = 0;
   private lastPersistenceError: WebStorageError | null = null;
   private persistenceListeners = new Set<PersistenceErrorListener>();
 
@@ -412,11 +467,13 @@ class DatabaseService {
 
   public async exportRawStoredWebDbBytes(): Promise<Uint8Array | null> {
     if (this.isNative) return null;
-    try {
-      return await loadWebDbBytes();
-    } catch {
-      return null;
-    }
+    await this.initialize();
+    return this.enqueueTask(() =>
+      this.withCrossContextLock('shared', async () => {
+        await this.refreshWebDatabaseFromStore();
+        return (await loadWebDbSnapshot()).bytes;
+      })
+    );
   }
 
   public async resetCorruptedWebDb(
@@ -426,18 +483,21 @@ class DatabaseService {
       throw new Error('Confirmação explícita obrigatória para redefinir o banco.');
     }
     if (this.isNative) return;
-    if (this.webDb) {
-      try {
-        this.webDb.close();
-      } catch {
-        // ignora erro ao fechar instância inválida
+    await this.enqueueTask(async () => {
+      if (this.webDb) {
+        try {
+          this.webDb.close();
+        } catch {
+          // ignora erro ao fechar instância inválida
+        }
+        this.webDb = null;
       }
-      this.webDb = null;
-    }
-    this.initPromise = null;
-    this.transactionActive = false;
-    await deleteWebDbBytes();
-    this.notifyPersistenceError(null);
+      this.initPromise = null;
+      this.transactionActive = false;
+      await deleteWebDbBytes();
+      this.persistedRevision = 0;
+      this.notifyPersistenceError(null);
+    });
     await this.initialize();
   }
 
@@ -490,7 +550,10 @@ class DatabaseService {
       const SQL = await initSqlJs({
         locateFile: () => sqlWasmUrl,
       });
-      const saved = await loadWebDbBytes();
+      this.webDatabaseConstructor = SQL.Database;
+      const savedSnapshot = await loadWebDbSnapshot();
+      this.persistedRevision = savedSnapshot.revision;
+      const saved = savedSnapshot.bytes;
       if (saved) {
         try {
           this.webDb = new SQL.Database(saved);
@@ -517,7 +580,34 @@ class DatabaseService {
     }
 
     await this.runMigrations();
-    await this.persistWebStore();
+  }
+
+  private async withCrossContextLock<T>(
+    mode: CrossContextLockMode,
+    work: () => Promise<T>
+  ): Promise<T> {
+    if (this.isNative || typeof navigator === 'undefined' || !navigator.locks) {
+      return work();
+    }
+    return navigator.locks.request(
+      DB_LOCK_NAME,
+      { mode },
+      async () => work()
+    );
+  }
+
+  private async refreshWebDatabaseFromStore(): Promise<void> {
+    if (this.isNative || !this.webDb || !this.webDatabaseConstructor) return;
+    const stored = await loadWebDbSnapshot();
+    if (stored.revision === this.persistedRevision) return;
+    if (!stored.bytes) {
+      throw new WebStorageError(
+        'DB_CORRUPTED',
+        'O banco persistido mudou, mas não contém dados que possam ser carregados com segurança.'
+      );
+    }
+    this.restoreWebDatabase(stored.bytes);
+    this.persistedRevision = stored.revision;
   }
 
   private resolveNativeTransactionFlag(useTransaction?: boolean): boolean {
@@ -572,71 +662,144 @@ class DatabaseService {
     }
   }
 
-  private async runInExclusiveTransaction(
-    work: (tx: TransactionClient) => Promise<void>
-  ): Promise<void> {
-    const runTask = async () => {
-      if (this.transactionActive) {
-        throw new Error('Transações aninhadas não são suportadas.');
-      }
-
-      await this.beginTransactionInternal();
-      const tx: TransactionClient = {
-        query: <T = Record<string, unknown>>(
-          sql: string,
-          params: unknown[] = []
-        ) => this.queryRaw<T>(sql, params),
-        run: (sql: string, params: unknown[] = []) =>
-          this.runRaw(sql, params, false),
-        exec: (sql: string) => this.executeRaw(sql, false),
-      };
-
-      try {
-        await work(tx);
-        await this.commitTransactionInternal();
-        await this.persistWebStore();
-      } catch (error) {
-        await this.rollbackTransactionInternal();
-        await this.persistWebStore();
-        throw error;
-      }
-    };
-
-    const nextInQueue = this.transactionQueue.then(runTask, runTask);
-    this.transactionQueue = nextInQueue.catch(() => undefined);
+  private enqueueTask<T>(task: () => Promise<T>): Promise<T> {
+    const nextInQueue = this.transactionQueue.then(task, task);
+    this.transactionQueue = nextInQueue.then(
+      () => undefined,
+      () => undefined
+    );
     return nextInQueue;
   }
 
-  private async runMigrations(): Promise<void> {
-    await this.executeRaw(
-      `
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-        version INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
-        applied_at TEXT NOT NULL
-      );
-    `,
-      false
-    );
+  private restoreWebDatabase(snapshot: Uint8Array): void {
+    this.webDb?.close();
+    this.webDb = null;
+    if (!this.webDatabaseConstructor) {
+      throw new Error('O mecanismo SQL.js não está disponível para recuperação.');
+    }
+    const restored = new this.webDatabaseConstructor(snapshot);
+    restored.exec('PRAGMA foreign_keys = ON;');
+    this.webDb = restored;
+    this.transactionActive = false;
+  }
 
-    const appliedRows = await this.queryRaw<{ version: number }>(
-      'SELECT version FROM schema_migrations;'
-    );
-    const appliedVersions = new Set<number>(
-      appliedRows.map((row) => Number(row.version))
-    );
+  private restoreWebDatabaseAfterFailure(
+    snapshot: Uint8Array,
+    operationError: unknown
+  ): never {
+    try {
+      this.restoreWebDatabase(snapshot);
+    } catch (restoreError) {
+      this.webDb = null;
+      this.transactionActive = false;
+      throw new WebStorageError(
+        'DB_CORRUPTED',
+        'A operação falhou e não foi possível restaurar o estado anterior do banco em memória.',
+        { operationError, restoreError }
+      );
+    }
+    throw operationError;
+  }
+
+  private async runInExclusiveTransaction<T>(
+    work: (tx: TransactionClient) => Promise<T>,
+    persistAfterCommit = true,
+    lockMode: CrossContextLockMode = 'exclusive'
+  ): Promise<T> {
+    const releaseCriticalOperation = persistAfterCommit
+      ? await beginCriticalServiceWorkerOperation()
+      : null;
+    try {
+      return await this.enqueueTask(async () => {
+        return this.withCrossContextLock(lockMode, async () => {
+          await this.refreshWebDatabaseFromStore();
+          if (this.transactionActive) {
+            throw new Error('Transações aninhadas não são suportadas.');
+          }
+
+          const webSnapshot =
+            !this.isNative && this.webDb ? this.webDb.export() : null;
+          await this.beginTransactionInternal();
+          const tx: TransactionClient = {
+            query: <T = Record<string, unknown>>(
+              sql: string,
+              params: unknown[] = []
+            ) => this.queryRaw<T>(sql, params),
+            run: (sql: string, params: unknown[] = []) =>
+              this.runRaw(sql, params, false),
+            exec: (sql: string) => this.executeRaw(sql, false),
+          };
+
+          try {
+            const result = await work(tx);
+            await this.commitTransactionInternal();
+            if (persistAfterCommit) {
+              await this.persistWebStore();
+            }
+            return result;
+          } catch (error) {
+            if (this.isNative) {
+              await this.rollbackTransactionInternal();
+            } else if (webSnapshot) {
+              return this.restoreWebDatabaseAfterFailure(webSnapshot, error);
+            }
+            throw error;
+          }
+        });
+      });
+    } finally {
+      releaseCriticalOperation?.();
+    }
+  }
+
+  private async runMigrations(): Promise<void> {
+    const runWithConflictRetry = async (
+      work: (tx: TransactionClient) => Promise<void>
+    ) => {
+      const maxAttempts = 5;
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          await this.runInExclusiveTransaction(work);
+          return;
+        } catch (error) {
+          const concurrentWrite =
+            error instanceof WebStorageError &&
+            error.code === 'CONCURRENT_WRITE';
+          if (this.isNative || !concurrentWrite || attempt >= maxAttempts - 1) {
+            throw error;
+          }
+          await this.refreshWebDatabaseFromStore();
+          await new Promise((resolve) =>
+            setTimeout(resolve, 10 * (attempt + 1))
+          );
+        }
+      }
+    };
+
+    await runWithConflictRetry(async (tx) => {
+      await tx.exec(`
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          version INTEGER PRIMARY KEY,
+          name TEXT NOT NULL,
+          applied_at TEXT NOT NULL
+        );
+      `);
+    });
 
     for (const migration of MIGRATIONS) {
-      if (appliedVersions.has(migration.version)) continue;
+      await runWithConflictRetry(async (tx) => {
+        const applied = await tx.query<{ version: number }>(
+          'SELECT version FROM schema_migrations WHERE version = ? LIMIT 1;',
+          [migration.version]
+        );
+        if (applied.length > 0) return;
 
-      await this.runInExclusiveTransaction(async () => {
         for (const sql of migration.statements) {
-          await this.executeRaw(sql, false);
+          await tx.exec(sql);
         }
-        await this.runRaw(
+        await tx.run(
           'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?);',
           [migration.version, migration.name, new Date().toISOString()],
-          false
         );
       });
     }
@@ -680,18 +843,37 @@ class DatabaseService {
     params: unknown[] = []
   ): Promise<T[]> {
     await this.initialize();
-    return this.queryRaw<T>(sql, params);
+    return this.enqueueTask(() =>
+      this.withCrossContextLock('shared', async () => {
+        await this.refreshWebDatabaseFromStore();
+        return this.queryRaw<T>(sql, params);
+      })
+    );
   }
 
   public async run(sql: string, params: unknown[] = []): Promise<void> {
     await this.initialize();
-    const runTask = async () => {
-      await this.runRaw(sql, params, true);
-      await this.persistWebStore();
-    };
-    const nextInQueue = this.transactionQueue.then(runTask, runTask);
-    this.transactionQueue = nextInQueue.catch(() => undefined);
-    return nextInQueue;
+    const releaseCriticalOperation = await beginCriticalServiceWorkerOperation();
+    try {
+      await this.enqueueTask(() =>
+        this.withCrossContextLock('exclusive', async () => {
+          await this.refreshWebDatabaseFromStore();
+          const webSnapshot =
+            !this.isNative && this.webDb ? this.webDb.export() : null;
+          try {
+            await this.runRaw(sql, params, true);
+            await this.persistWebStore();
+          } catch (error) {
+            if (!this.isNative && webSnapshot) {
+              return this.restoreWebDatabaseAfterFailure(webSnapshot, error);
+            }
+            throw error;
+          }
+        })
+      );
+    } finally {
+      releaseCriticalOperation();
+    }
   }
 
   public async transaction(
@@ -701,17 +883,38 @@ class DatabaseService {
     return this.runInExclusiveTransaction(work);
   }
 
+  public async readSnapshot<T>(
+    work: (tx: SnapshotClient) => Promise<T>
+  ): Promise<T> {
+    await this.initialize();
+    return this.runInExclusiveTransaction(
+      (tx) => work({ query: tx.query }),
+      false,
+      'shared'
+    );
+  }
+
   public async execInTransaction(sql: string): Promise<void> {
     await this.initialize();
-    await this.executeRaw(sql, false);
+    await this.runInExclusiveTransaction((tx) => tx.exec(sql));
   }
 
   private async persistWebStore(): Promise<void> {
     if (!this.isNative && this.webDb) {
       const bytes = this.webDb.export();
       const nextPersist = this.persistQueue.then(
-        () => saveWebDbBytes(bytes),
-        () => saveWebDbBytes(bytes)
+        async () => {
+          this.persistedRevision = await saveWebDbBytes(
+            bytes,
+            this.persistedRevision
+          );
+        },
+        async () => {
+          this.persistedRevision = await saveWebDbBytes(
+            bytes,
+            this.persistedRevision
+          );
+        }
       );
       this.persistQueue = nextPersist.catch(() => undefined);
       try {

@@ -177,7 +177,7 @@ export const MIGRATIONS: Migration[] = [
         location_id TEXT REFERENCES locations(id) ON DELETE SET NULL,
         doctor_id TEXT REFERENCES doctors(id) ON DELETE SET NULL,
         appointment_id TEXT REFERENCES appointments(id) ON DELETE SET NULL,
-        status TEXT NOT NULL DEFAULT 'resultado_disponivel',
+        status TEXT NOT NULL DEFAULT 'solicitado',
         notes TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -589,6 +589,15 @@ export const MIGRATIONS: Migration[] = [
       );`,
       `CREATE INDEX IF NOT EXISTS idx_specialized_records_profile_mod ON specialized_records(profile_id, module_key);`,
       `CREATE INDEX IF NOT EXISTS idx_specialized_records_recorded_at ON specialized_records(recorded_at);`,
+    ],
+  },
+  {
+    version: 6,
+    name: '006_medication_log_prescription_snapshots',
+    statements: [
+      `ALTER TABLE medication_logs ADD COLUMN medication_name_snapshot TEXT;`,
+      `ALTER TABLE medication_logs ADD COLUMN medication_dosage_snapshot TEXT;`,
+      `ALTER TABLE medication_logs ADD COLUMN medication_frequency_snapshot TEXT;`,
     ],
   },
 ];

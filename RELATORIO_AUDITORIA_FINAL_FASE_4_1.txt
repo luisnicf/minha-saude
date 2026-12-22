@@ -1,0 +1,165 @@
+MINHA SAUDE - FASE 4.1
+RELATORIO DE AUDITORIA FINAL POS-CORRECOES
+Data: 22/12/2026
+
+ESCOPO
+Auditoria somente leitura do codigo atual. Nenhum arquivo foi alterado durante
+a auditoria. Foram examinadas concorrencia entre abas, isolamento de perfis,
+historico clinico, exames, restauracao de backup, PBKDF2 e Service Worker.
+
+RESULTADO FINAL
+NAO APROVADO PARA PUBLICACAO.
+
+Foram encontrados riscos de integridade clinica e uma corrida de inicializacao
+de migrations entre abas. Os testes focados executados passaram (8 arquivos,
+145/145 testes), mas nao cobrem esses cenarios. A suite completa e os builds
+informados no pedido nao foram repetidos nesta auditoria.
+
+ACHADOS
+
+P1 - CONCORRENCIA DE MIGRATIONS ENTRE ABAS: FALHA
+Arquivo: src/core/database/connection.ts, linhas 747-771
+Arquivo: src/core/database/migrations.ts, linhas 261-310
+
+runMigrations le schema_migrations antes de adquirir o lock e conserva essa
+lista durante o processamento. Se duas abas inicializarem simultaneamente, a
+segunda pode aguardar o lock, atualizar o snapshot do banco e ainda assim
+reaplicar uma migration ja aplicada pela primeira aba. A migration v2 contem
+ALTER TABLE nao idempotentes. Uma das inicializacoes pode falhar.
+
+As gravacoes normais usam Web Locks e revisao compare-and-swap no fallback
+sem Web Locks; falhas de persistencia restauram o estado anterior em memoria.
+Os testes existentes cobrem operacoes com instancias ja inicializadas e
+rejeicao de revisao obsoleta, mas nao inicializacao concorrente de migrations.
+
+Teste adicional necessario: inicializar simultaneamente duas instancias contra
+um banco anterior a migration; ambas devem concluir e cada migration deve ser
+aplicada uma unica vez.
+
+P1 - ISOLAMENTO DE PERFIS: PARCIAL
+Arquivo: src/modules/profile/ProfileProvider.tsx, linhas 99-129 e 174-187
+
+A troca de perfil limpa o ID e as preferencias expostas, mostra loading e
+bloqueia a tela em caso de falha. As respostas obsoletas de switchProfile e
+fetchProfiles sao ignoradas.
+
+Existe uma excecao em setModuleEnabled: a sequencia e validada antes da
+consulta final de preferencias, mas nao depois dela. Uma resposta do perfil
+anterior pode atualizar modules depois da troca. Nao foi observada leitura de
+registros clinicos causada diretamente por esse caminho, mas o estado de
+navegacao/preferencias pode ficar associado ao perfil errado.
+
+Teste adicional necessario: atrasar a consulta de preferencias do perfil A,
+trocar para B e confirmar que a resposta de A nao altera o estado de B.
+
+P2 - HISTORICO CLINICO E MIGRATION V6: FALHA
+Arquivo: src/core/database/migrations.ts, linhas 595-639
+Arquivo: src/modules/settings/backupService.ts, linhas 430-464
+Arquivo: src/__tests__/stage41.security.integration.test.ts, linhas 792-833
+Arquivo: src/core/database/migrations.test.ts, linhas 70-110
+
+A migration v6 so associa medicamento e dose quando perfil e ID coincidem,
+preserva snapshots ja preenchidos e nao completa campos vazios. Porem, quando
+um snapshot esta ausente, copia o valor atual do medicamento. Se a prescricao
+foi editada depois da dose, o valor atual pode nao ser o historico real; essa
+informacao nao pode ser inferida com seguranca apenas do registro atual.
+
+A restauracao de backup tem problema adicional: a normalizacao prefere o valor
+atual do medicamento e pode substituir snapshots historicos ja preenchidos.
+Assim, uma restauracao pode alterar o historico que o fluxo normal preserva
+apos edicao e exclusao logica.
+
+Os testes da migration cobrem medicamentos soft-deleted, campos incompletos e
+snapshots preenchidos, mas nao simulam uma prescricao alterada depois da dose.
+O teste do repositorio confirma preservacao apos edicao/exclusao logica, mas
+nao cobre restauracao de backup.
+
+Testes adicionais necessarios:
+- Migration com medicamento editado depois do registro da dose.
+- Backup contendo snapshot historico diferente dos dados atuais, verificando
+  que exportacao e restauracao preservam o snapshot original.
+
+P2 - EXAMES E ANEXOS: APROVADO
+Arquivo: src/modules/exams/repository.ts, linhas 310-407
+Arquivo: src/modules/exams/repository.ts, linhas 152-203 e 424-483
+Arquivo: src/modules/exams/exams.sprint2c.test.ts, linhas 140-218 e 330-433
+
+update exige exame existente, nao excluido e pertencente ao perfil; exame
+inexistente retorna erro explicito. Leituras, referencias e anexos sao
+filtrados por perfil. Arquivos novos sao preparados antes da transacao e
+limpos se a gravacao no banco falhar; falhas de limpeza ficam recuperaveis.
+Testes cobrem exame inexistente, isolamento, falhas transacionais e limpeza.
+
+P2 - RESTAURACAO E AUTO-LOCK: PARCIAL
+Arquivo: src/modules/onboarding/RestoreBackupModal.tsx, linhas 154-203
+Arquivo: src/core/security/autoLockSuppression.ts, linhas 8-65
+Arquivo: src/modules/settings/backupService.ts, linhas 984-1048
+Arquivo: src/core/database/connection.ts, linhas 728-733
+Arquivo: src/core/security/securityGate.ts, linhas 15-30
+
+A restauracao usa supressao temporaria do auto-lock, com limite de cinco
+minutos, e configura aborto em 298 segundos. A supressao e liberada em
+finally. O Security Gate continua fail-closed quando nao consegue confirmar
+as configuracoes de seguranca.
+
+O AbortSignal e cooperativo: e verificado durante o processamento, mas nao
+cancela uma gravacao de arquivo ja em andamento nem o commit/persistencia do
+banco. Se o prazo vencer durante uma etapa nao cancelavel, a restauracao pode
+terminar depois do timeout e o modal indicar interrupcao apesar de os dados
+terem sido gravados. Ha testes de rollback, mas nao foi encontrado teste de
+timeout/aborto durante etapas lentas.
+
+Teste adicional necessario: simular timeout durante gravacao de anexos,
+transacao e persistencia; verificar resultado do banco, limpeza de arquivos,
+liberacao da supressao e estado do Security Gate.
+
+P2 - SEGURANCA PBKDF2: PARCIAL
+Arquivo: src/core/security/appLockService.ts, linhas 27-32 e 113-118
+Arquivo: src/core/security/backupCrypto.ts, linhas 1-4 e 144-156
+Arquivo: src/core/security/security.test.ts, linhas 23-55
+Arquivo: src/__tests__/stage41.security.integration.test.ts, linhas 1176-1200
+
+O PIN exige no minimo 100.000 iteracoes e rejeita valores inferiores.
+Backups novos usam 150.000 iteracoes, mas a descriptografia aceita ate 10.000.
+Se o minimo atual de seguranca deve ser comum a todo uso de PBKDF2, backups
+abaixo de 100.000 ainda sao aceitos. Os testes rejeitam 5.000, mas nao
+verificam valores entre 10.000 e 99.999.
+
+Teste adicional necessario: esclarecer e validar o minimo aplicavel a backups,
+incluindo rejeicao imediatamente abaixo do limite definido.
+
+P3 - SERVICE WORKER: PARCIAL
+Arquivo: vite.config.ts, linhas 48-71 e 102-106
+Arquivo: src/core/pwa/registerServiceWorker.ts, linhas 123-139
+Arquivo: src/shared/components/ServiceWorkerUpdateNotice.tsx, linhas 34-45
+Arquivo: src/core/pwa/serviceWorker.runtime.test.ts, linhas 80-150
+
+A instalacao incompleta remove somente o cache incompleto. Caches antigos sao
+mantidos e usados para servir assets de abas antigas. Nao se recomenda limpeza
+automatica desses caches, pois pode prejudicar abas ainda abertas. O custo e
+crescimento potencial e ilimitado do armazenamento de cache.
+
+A atualizacao exige acao explicita e avisa para salvar alteracoes, mas nao
+verifica se existem gravacoes ou operacoes em andamento antes de ativar o
+worker e recarregar a aba. Uma atualizacao aceita durante uma operacao pode
+interrompe-la. Os testes do worker sao simulados e nao validam uma gravacao
+real em navegador durante a atualizacao.
+
+INTEGRIDADE E COBERTURA
+- Testes focados executados nesta auditoria: 8 arquivos, 145/145 aprovados.
+- Cobertura relevante existe para rollback de persistencia, isolamento de
+  exames, preservacao de logs no fluxo normal, gate de seguranca e Service
+  Worker.
+- Faltam os testes adicionais indicados nos achados de migrations concorrentes,
+  snapshots em restauracao, resposta obsoleta de preferencias, timeout real de
+  restauracao e atualizacao do Service Worker durante gravacao.
+- Nao foram repetidos nesta auditoria a suite completa de 222 testes, TypeScript,
+  Oxlint ou builds Web/Pages/Android; esses resultados foram fornecidos no
+  pedido e nao sao afirmados aqui como revalidados.
+- Nenhum arquivo foi alterado durante a auditoria. Nenhuma dependencia foi
+  instalada; nenhum commit, push ou deploy foi realizado.
+
+DECISAO
+NAO APROVADO PARA PUBLICACAO ate corrigir ou resolver a corrida de migrations
+e a alteracao de snapshots historicos na migration/restauracao, e validar os
+testes adicionais de seguranca e integridade descritos acima.

@@ -20,6 +20,7 @@ import { Modal } from '../../shared/components/Modal';
 import { useProfile } from '../profile/ProfileProvider';
 import { medicationsRepository } from './repository';
 import {
+  classifyMedicationClinicalGroup,
   isSosFrequency,
   type Medication,
   type MedicationLog,
@@ -169,10 +170,10 @@ export function MedicationsPage() {
   const activeSosMeds = useMemo(
     () =>
       medications.filter((med) => {
-        if (!med.is_active || !isSosFrequency(med.frequency)) return false;
-        if (med.start_date && med.start_date > todayStr) return false;
-        if (med.end_date && med.end_date < todayStr) return false;
-        return true;
+        return (
+          classifyMedicationClinicalGroup(med, todayStr) === 'em_uso' &&
+          isSosFrequency(med.frequency)
+        );
       }),
     [medications, todayStr]
   );
@@ -420,7 +421,12 @@ export function MedicationsPage() {
           <ul className="space-y-3">
             {medications.map((med) => {
               const medIsSos = isSosFrequency(med.frequency);
-              const isEnded = Boolean(med.end_date && med.end_date < todayStr);
+              const clinicalGroup = classifyMedicationClinicalGroup(
+                med,
+                todayStr
+              );
+              const isCurrentlyInUse = clinicalGroup === 'em_uso';
+              const isPaused = clinicalGroup === 'suspenso';
               return (
                 <li
                   key={med.id}
@@ -431,14 +437,12 @@ export function MedicationsPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span
                           className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                            med.is_active
+                            isCurrentlyInUse
                               ? 'bg-tint-sage text-primary'
                               : 'bg-surface-container text-on-surface-variant'
                           }`}
                         >
-                          {med.is_active ? (
-                            'Ativo'
-                          ) : (
+                          {isCurrentlyInUse ? 'Ativo' : isPaused ? (
                             <>
                               <PauseCircle
                                 className="h-3 w-3"
@@ -446,13 +450,10 @@ export function MedicationsPage() {
                               />
                               Pausado
                             </>
+                          ) : (
+                            'Encerrado'
                           )}
                         </span>
-                        {isEnded && (
-                          <span className="rounded-full bg-surface-container-high px-2.5 py-0.5 text-xs font-semibold text-on-surface-variant">
-                            Encerrado
-                          </span>
-                        )}
                         <span className="text-xs text-on-surface-variant">
                           {med.frequency}
                         </span>
@@ -508,32 +509,34 @@ export function MedicationsPage() {
                   )}
 
                   <div className="mt-3 flex flex-wrap gap-2 border-t border-outline-variant/40 pt-3">
-                    <button
-                      type="button"
-                      disabled={togglingId === med.id}
-                      onClick={() => void handleToggleActive(med)}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-surface-container px-3.5 py-1.5 text-xs font-semibold text-on-surface transition-colors hover:bg-surface-container-high disabled:opacity-60"
-                    >
-                      {med.is_active ? (
-                        <>
-                          <PauseCircle
-                            className="h-3.5 w-3.5"
-                            aria-hidden="true"
-                          />
-                          <span>Pausar</span>
-                        </>
-                      ) : (
-                        <>
-                          <PlayCircle
-                            className="h-3.5 w-3.5 text-primary"
-                            aria-hidden="true"
-                          />
-                          <span>Reativar</span>
-                        </>
-                      )}
-                    </button>
+                    {clinicalGroup !== 'encerrado' && (
+                      <button
+                        type="button"
+                        disabled={togglingId === med.id}
+                        onClick={() => void handleToggleActive(med)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-surface-container px-3.5 py-1.5 text-xs font-semibold text-on-surface transition-colors hover:bg-surface-container-high disabled:opacity-60"
+                      >
+                        {isCurrentlyInUse ? (
+                          <>
+                            <PauseCircle
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            <span>Pausar</span>
+                          </>
+                        ) : (
+                          <>
+                            <PlayCircle
+                              className="h-3.5 w-3.5 text-primary"
+                              aria-hidden="true"
+                            />
+                            <span>Reativar</span>
+                          </>
+                        )}
+                      </button>
+                    )}
 
-                    {medIsSos && med.is_active && !isEnded && (
+                    {medIsSos && clinicalGroup === 'em_uso' && (
                       <button
                         type="button"
                         onClick={() => openSosModal(med)}
@@ -570,7 +573,7 @@ export function MedicationsPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="truncate text-sm font-semibold text-on-surface">
-                        {log.medication_name ?? 'Medicamento'}
+                        {log.medication_name ?? 'Medicamento (histórico indisponível)'}
                       </p>
                       {isSosLog && (
                         <span className="rounded-full bg-tint-lavender px-2 py-0.5 text-[10px] font-semibold text-secondary">

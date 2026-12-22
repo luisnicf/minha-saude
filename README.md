@@ -15,6 +15,18 @@ Aplicativo pessoal **offline-first** e **multi-perfil** para organização de ro
 - **Resumo para Consulta em PDF:** geração offline de relatório clínico em PDF por perfil (`jsPDF`), pronto para impressão ou compartilhamento nativo.
 - **Experiência Web/PWA e Tema:** interface responsiva com barra flutuante inferior central (ilha de vidro), cabeçalho minimalista com símbolo `HeartPulse` + **Minha Saúde**, ícones PWA/favicon oficiais, roteamento compatível com GitHub Pages e **tema claro como padrão inicial** (com alternância manual persistente para modo escuro em `localStorage`).
 
+## Atualizações e caches da Web
+
+O Service Worker mantém caches versionados do shell e dos assets. Caches antigos
+não são removidos automaticamente: abas ainda abertas podem precisar de chunks
+da versão anterior. Somente o cache incompleto de uma instalação que falhou é
+removido. Essa política pode aumentar o uso de armazenamento; a limpeza manual
+dos dados do site também remove o armazenamento local do aplicativo.
+
+Atualizações solicitadas aguardam a conclusão das gravações, transações e
+operações de anexos sinalizadas como críticas. Depois que a operação termina, o
+usuário precisa confirmar novamente a ativação ou recarga.
+
 ## Scripts
 
 ```bash

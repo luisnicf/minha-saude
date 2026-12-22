@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PBKDF2_MIN_ITERATIONS,
   computeLockoutDurationSeconds,
   derivePbkdf2Hash,
   isValidSixDigitPin,
@@ -20,15 +21,37 @@ describe('appLockService crypto & lockout', () => {
   });
 
   it('deriva hash PBKDF2-SHA256 determinístico com prefixo e sensível ao salt', async () => {
-    const h1 = await derivePbkdf2Hash('482910', 'salt-alpha', 10_000);
-    const h2 = await derivePbkdf2Hash('482910', 'salt-alpha', 10_000);
-    const h3 = await derivePbkdf2Hash('482910', 'salt-beta', 10_000);
-    const h4 = await derivePbkdf2Hash('482911', 'salt-alpha', 10_000);
+    const h1 = await derivePbkdf2Hash(
+      '482910',
+      'salt-alpha',
+      PBKDF2_MIN_ITERATIONS
+    );
+    const h2 = await derivePbkdf2Hash(
+      '482910',
+      'salt-alpha',
+      PBKDF2_MIN_ITERATIONS
+    );
+    const h3 = await derivePbkdf2Hash(
+      '482910',
+      'salt-beta',
+      PBKDF2_MIN_ITERATIONS
+    );
+    const h4 = await derivePbkdf2Hash(
+      '482911',
+      'salt-alpha',
+      PBKDF2_MIN_ITERATIONS
+    );
 
-    expect(h1.startsWith('pbkdf2$10000$')).toBe(true);
+    expect(h1.startsWith(`pbkdf2$${PBKDF2_MIN_ITERATIONS}$`)).toBe(true);
     expect(h1).toBe(h2);
     expect(h1).not.toBe(h3);
     expect(h1).not.toBe(h4);
+  });
+
+  it('rejeita iterações PBKDF2 abaixo do mínimo de segurança', async () => {
+    await expect(
+      derivePbkdf2Hash('482910', 'salt-alpha', PBKDF2_MIN_ITERATIONS - 1)
+    ).rejects.toThrow('Parâmetros de derivação da senha inválidos.');
   });
 
   it('aplica curva progressiva de bloqueio após 5 tentativas falhas', () => {

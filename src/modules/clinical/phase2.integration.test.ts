@@ -48,10 +48,8 @@ vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => false },
 }));
 
-vi.mock('../../core/database/connection', () => ({
-  db: {
-    initialize: async () => undefined,
-    query: async <T = Record<string, unknown>>(
+vi.mock('../../core/database/connection', () => {
+  const queryImpl = async <T = Record<string, unknown>>(
       sql: string,
       params: unknown[] = []
     ): Promise<T[]> => {
@@ -62,7 +60,15 @@ vi.mock('../../core/database/connection', () => ({
       while (stmt.step()) rows.push(stmt.getAsObject() as T);
       stmt.free();
       return rows;
-    },
+    };
+
+  return {
+    db: {
+    initialize: async () => undefined,
+    query: queryImpl,
+    readSnapshot: async <T>(
+      work: (tx: { query: typeof queryImpl }) => Promise<T>
+    ): Promise<T> => work({ query: queryImpl }),
     run: async (sql: string, params: unknown[] = []): Promise<void> => {
       testSqlDb.run(sql, sanitize(params));
     },
@@ -112,8 +118,9 @@ vi.mock('../../core/database/connection', () => ({
         txActive = false;
       }
     },
-  },
-}));
+    },
+  };
+});
 
 import { profilesRepository } from '../profile/repository';
 import { documentsRepository } from './documentsRepository';

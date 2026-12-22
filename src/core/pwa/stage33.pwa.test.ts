@@ -8,9 +8,13 @@ import {
 } from '../database/connection';
 import {
   applyPendingServiceWorkerUpdate,
+  beginCriticalServiceWorkerOperation,
+  getCriticalServiceWorkerOperationCount,
+  onServiceWorkerControllerChange,
   onServiceWorkerUpdate,
   registerOfflineServiceWorker,
   resetServiceWorkerStateForTests,
+  requestServiceWorkerReload,
   resolveServiceWorkerPaths,
 } from './registerServiceWorker';
 import {
@@ -31,6 +35,66 @@ function createMemoryStorage(initial: Record<string, string> = {}) {
       map.set(key, value);
     },
   };
+}
+
+function createTestLockManager() {
+  const held = new Set<string>();
+  const queues = new Map<string, Array<() => void>>();
+
+  function grant(
+    name: string,
+    callback: (lock: { name: string } | null) => unknown | Promise<unknown>,
+    resolve: (value: unknown) => void,
+    reject: (error: unknown) => void
+  ) {
+    held.add(name);
+    Promise.resolve()
+      .then(() => callback({ name }))
+      .then(resolve, reject)
+      .finally(() => {
+        held.delete(name);
+        const next = queues.get(name)?.shift();
+        if (next) next();
+      });
+  }
+
+  return {
+    request(
+      name: string,
+      optionsOrCallback:
+        | { ifAvailable?: boolean }
+        | ((lock: { name: string } | null) => unknown | Promise<unknown>),
+      callback?: (lock: { name: string } | null) => unknown | Promise<unknown>
+    ): Promise<unknown> {
+      const options =
+        typeof optionsOrCallback === 'function' ? undefined : optionsOrCallback;
+      const run =
+        typeof optionsOrCallback === 'function'
+          ? optionsOrCallback
+          : callback;
+      if (!run) return Promise.reject(new Error('Missing lock callback'));
+
+      return new Promise((resolve, reject) => {
+        if (held.has(name)) {
+          if (options?.ifAvailable) {
+            void Promise.resolve().then(() => run(null)).then(resolve, reject);
+            return;
+          }
+          const queue = queues.get(name) ?? [];
+          queue.push(() => grant(name, run, resolve, reject));
+          queues.set(name, queue);
+          return;
+        }
+        grant(name, run, resolve, reject);
+      });
+    },
+  };
+}
+
+async function flushLockRelease(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
 }
 
 describe('Fase 3.3 — PWA, Caminhos Relativos, Tema/Paleta, Persistência e Chunks', () => {
@@ -209,6 +273,7 @@ describe('Fase 3.3 — PWA, Caminhos Relativos, Tema/Paleta, Persistência e Chu
         configurable: true,
         value: {
           onLine: true,
+          locks: createTestLockManager(),
           serviceWorker: {
             controller: {},
             register: registerMock,
@@ -241,8 +306,10 @@ describe('Fase 3.3 — PWA, Caminhos Relativos, Tema/Paleta, Persistência e Chu
       });
       expect(updateSpy).toHaveBeenCalledWith(waitingWorker);
 
-      expect(applyPendingServiceWorkerUpdate()).toBe(true);
-      expect(postMessage).toHaveBeenCalledWith({ type: 'SKIP_WAITING' });
+      expect(await applyPendingServiceWorkerUpdate()).toBe(true);
+      expect(postMessage).toHaveBeenCalledWith({
+        type: 'SKIP_WAITING_WITH_LOCK',
+      });
 
       unsubscribe();
     } finally {
@@ -258,6 +325,543 @@ describe('Fase 3.3 — PWA, Caminhos Relativos, Tema/Paleta, Persistência e Chu
         configurable: true,
         value: originalDocument,
       });
+    }
+  });
+
+  it('adia a ativação até a operação crítica terminar e exige nova ação explícita', async () => {
+    const postMessage = vi.fn();
+    const reload = vi.fn();
+    const waitingWorker = { postMessage } as unknown as ServiceWorker;
+    const registerMock = vi.fn(async () => ({
+      waiting: waitingWorker,
+      installing: null,
+      addEventListener: vi.fn(),
+      update: vi.fn(async () => undefined),
+    }));
+    const originals = {
+      window: globalThis.window,
+      navigator: globalThis.navigator,
+      document: globalThis.document,
+    };
+
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { addEventListener: vi.fn(), location: { reload } },
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: {
+          readyState: 'complete',
+          visibilityState: 'visible',
+          addEventListener: vi.fn(),
+        },
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          onLine: true,
+          locks: createTestLockManager(),
+          serviceWorker: {
+            controller: {},
+            register: registerMock,
+            addEventListener: vi.fn(),
+          },
+        },
+      });
+
+      registerOfflineServiceWorker({
+        baseUrl: '/minha-saude/',
+        isProd: true,
+        isNative: false,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const release = await beginCriticalServiceWorkerOperation();
+      expect(getCriticalServiceWorkerOperationCount()).toBe(1);
+      expect(await applyPendingServiceWorkerUpdate()).toBe(false);
+      expect(postMessage).not.toHaveBeenCalled();
+      expect(await requestServiceWorkerReload()).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+
+      release();
+      expect(getCriticalServiceWorkerOperationCount()).toBe(0);
+      await flushLockRelease();
+      expect(reload).not.toHaveBeenCalled();
+      expect(await applyPendingServiceWorkerUpdate()).toBe(true);
+      expect(postMessage).toHaveBeenCalledWith({
+        type: 'SKIP_WAITING_WITH_LOCK',
+      });
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originals.window,
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: originals.navigator,
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: originals.document,
+      });
+    }
+  });
+
+  it('não recarrega por ativação feita em outra aba enquanto há operação crítica', async () => {
+    const listeners = new Map<string, () => void>();
+    const reload = vi.fn();
+    const registerMock = vi.fn(async () => ({
+      waiting: null,
+      installing: null,
+      addEventListener: vi.fn(),
+      update: vi.fn(async () => undefined),
+    }));
+    const originals = {
+      window: globalThis.window,
+      navigator: globalThis.navigator,
+      document: globalThis.document,
+    };
+
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { addEventListener: vi.fn(), location: { reload } },
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: {
+          readyState: 'complete',
+          visibilityState: 'visible',
+          addEventListener: vi.fn(),
+        },
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          onLine: true,
+          locks: createTestLockManager(),
+          serviceWorker: {
+            controller: {},
+            register: registerMock,
+            addEventListener: vi.fn((type: string, listener: () => void) => {
+              listeners.set(type, listener);
+            }),
+          },
+        },
+      });
+
+      registerOfflineServiceWorker({
+        baseUrl: '/minha-saude/',
+        isProd: true,
+        isNative: false,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const release = await beginCriticalServiceWorkerOperation();
+      listeners.get('controllerchange')?.();
+      expect(reload).not.toHaveBeenCalled();
+      expect(await requestServiceWorkerReload()).toBe(false);
+
+      release();
+      await flushLockRelease();
+      expect(reload).not.toHaveBeenCalled();
+      expect(await requestServiceWorkerReload()).toBe(true);
+      expect(reload).toHaveBeenCalledOnce();
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originals.window,
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: originals.navigator,
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: originals.document,
+      });
+    }
+  });
+
+  it('ignora controllerchange da primeira instalação e não recarrega esta aba sem consentimento', async () => {
+    const swListeners = new Map<string, () => void>();
+    const reload = vi.fn();
+    const registration = {
+      waiting: null,
+      installing: null,
+      addEventListener: vi.fn(),
+      update: vi.fn(async () => undefined),
+    };
+    const serviceWorker = {
+      controller: null as object | null,
+      register: vi.fn(async () => registration),
+      addEventListener: vi.fn((type: string, listener: () => void) => {
+        swListeners.set(type, listener);
+      }),
+    };
+    const originals = {
+      window: globalThis.window,
+      navigator: globalThis.navigator,
+      document: globalThis.document,
+    };
+
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { addEventListener: vi.fn(), location: { reload } },
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: {
+          readyState: 'complete',
+          visibilityState: 'visible',
+          addEventListener: vi.fn(),
+        },
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          onLine: true,
+          locks: createTestLockManager(),
+          serviceWorker,
+        },
+      });
+
+      const changed = vi.fn();
+      const unsubscribe = onServiceWorkerControllerChange(changed);
+      registerOfflineServiceWorker({ isProd: true, isNative: false });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      serviceWorker.controller = {};
+      swListeners.get('controllerchange')?.();
+      expect(reload).not.toHaveBeenCalled();
+
+      serviceWorker.controller = {};
+      swListeners.get('controllerchange')?.();
+      expect(reload).not.toHaveBeenCalled();
+      expect(changed).toHaveBeenCalledOnce();
+      const lateNotice = vi.fn();
+      const unsubscribeLate = onServiceWorkerControllerChange(lateNotice);
+      expect(lateNotice).toHaveBeenCalledOnce();
+      unsubscribe();
+      unsubscribeLate();
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originals.window,
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: originals.navigator,
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: originals.document,
+      });
+    }
+  });
+
+  it('aplica atualização explicitamente e limita a recarga a uma por troca de controlador', async () => {
+    const swListeners = new Map<string, () => void>();
+    const reload = vi.fn();
+    const postMessage = vi.fn();
+    const waitingWorker = { postMessage } as unknown as ServiceWorker;
+    const registration = {
+      waiting: waitingWorker,
+      installing: null,
+      addEventListener: vi.fn(),
+      update: vi.fn(async () => undefined),
+    };
+    const serviceWorker = {
+      controller: {},
+      register: vi.fn(async () => registration),
+      addEventListener: vi.fn((type: string, listener: () => void) => {
+        swListeners.set(type, listener);
+      }),
+    };
+    const originals = {
+      window: globalThis.window,
+      navigator: globalThis.navigator,
+      document: globalThis.document,
+    };
+
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { addEventListener: vi.fn(), location: { reload } },
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: {
+          readyState: 'complete',
+          visibilityState: 'visible',
+          addEventListener: vi.fn(),
+        },
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          onLine: true,
+          locks: createTestLockManager(),
+          serviceWorker,
+        },
+      });
+
+      const updateNotice = vi.fn();
+      const unsubscribe = onServiceWorkerUpdate(updateNotice);
+      registerOfflineServiceWorker({ isProd: true, isNative: false });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(updateNotice).toHaveBeenCalledWith(waitingWorker);
+      expect(await applyPendingServiceWorkerUpdate()).toBe(true);
+      expect(await applyPendingServiceWorkerUpdate()).toBe(false);
+      expect(postMessage).toHaveBeenCalledOnce();
+
+      swListeners.get('controllerchange')?.();
+      swListeners.get('controllerchange')?.();
+      await flushLockRelease();
+      expect(reload).toHaveBeenCalledOnce();
+      unsubscribe();
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originals.window,
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: originals.navigator,
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: originals.document,
+      });
+    }
+  });
+
+  it('falha fechado para atualização e recarga quando Web Locks não está disponível', async () => {
+    const reload = vi.fn();
+    const originalWindow = globalThis.window;
+    const originalNavigator = globalThis.navigator;
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { location: { reload } },
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { serviceWorker: {} },
+      });
+
+      expect(await applyPendingServiceWorkerUpdate()).toBe(false);
+      expect(await requestServiceWorkerReload()).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originalWindow,
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: originalNavigator,
+      });
+    }
+  });
+
+  it('falha fechado se a API de locks rejeitar uma solicitação', async () => {
+    const postMessage = vi.fn();
+    const reload = vi.fn();
+    const originalWindow = globalThis.window;
+    const originalNavigator = globalThis.navigator;
+    const originalDocument = globalThis.document;
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: { addEventListener: vi.fn(), location: { reload } },
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: {
+          readyState: 'complete',
+          visibilityState: 'visible',
+          addEventListener: vi.fn(),
+        },
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+          locks: {
+            request: vi.fn(() => Promise.reject(new Error('lock failure'))),
+          },
+          serviceWorker: {
+            controller: {},
+            register: vi.fn(async () => ({
+              waiting: { postMessage } as unknown as ServiceWorker,
+              installing: null,
+              addEventListener: vi.fn(),
+              update: vi.fn(async () => undefined),
+            })),
+            addEventListener: vi.fn(),
+          },
+        },
+      });
+
+      registerOfflineServiceWorker({ isProd: true, isNative: false });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      await expect(beginCriticalServiceWorkerOperation()).rejects.toThrow(
+        'lock failure'
+      );
+      expect(getCriticalServiceWorkerOperationCount()).toBe(0);
+      await expect(applyPendingServiceWorkerUpdate()).rejects.toThrow(
+        'lock failure'
+      );
+      expect(postMessage).not.toHaveBeenCalled();
+      expect(await requestServiceWorkerReload()).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originalWindow,
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: originalNavigator,
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: originalDocument,
+      });
+    }
+  });
+
+  it('coordena operações e tentativas de atualização entre instâncias independentes', async () => {
+    const locks = createTestLockManager();
+    const originalWindow = globalThis.window;
+    const originalNavigator = globalThis.navigator;
+    const originalDocument = globalThis.document;
+
+    const reloadA = vi.fn();
+    const reloadB = vi.fn();
+    const createTab = (
+      postMessage: ReturnType<typeof vi.fn>,
+      reload: ReturnType<typeof vi.fn>
+    ) => ({
+      window: {
+        addEventListener: vi.fn(),
+        location: { reload },
+      },
+      document: {
+        readyState: 'complete',
+        visibilityState: 'visible',
+        addEventListener: vi.fn(),
+      },
+      navigator: {
+        onLine: true,
+        locks,
+        serviceWorker: {
+          controller: {},
+          register: vi.fn(async () => ({
+            waiting: { postMessage } as unknown as ServiceWorker,
+            installing: null,
+            addEventListener: vi.fn(),
+            update: vi.fn(async () => undefined),
+          })),
+          addEventListener: vi.fn(),
+        },
+      },
+    });
+
+    const postMessageA = vi.fn();
+    const postMessageB = vi.fn();
+    const tabA = createTab(postMessageA, reloadA);
+    const tabB = createTab(postMessageB, reloadB);
+    const useTab = (tab: typeof tabA) => {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: tab.window,
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: tab.document,
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: tab.navigator,
+      });
+    };
+
+    try {
+      vi.resetModules();
+      const tabAModule = await import('./registerServiceWorker');
+      vi.resetModules();
+      const tabBModule = await import('./registerServiceWorker');
+
+      useTab(tabA);
+      tabAModule.registerOfflineServiceWorker({
+        baseUrl: '/shared-app/',
+        isProd: true,
+        isNative: false,
+      });
+      useTab(tabB);
+      tabBModule.registerOfflineServiceWorker({
+        baseUrl: '/shared-app/',
+        isProd: true,
+        isNative: false,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      useTab(tabA);
+      const releaseA = await tabAModule.beginCriticalServiceWorkerOperation();
+      useTab(tabB);
+      expect(await tabBModule.applyPendingServiceWorkerUpdate()).toBe(false);
+      expect(await tabBModule.requestServiceWorkerReload()).toBe(false);
+      expect(postMessageB).not.toHaveBeenCalled();
+      const secondOperation = tabBModule.beginCriticalServiceWorkerOperation();
+      await Promise.resolve();
+      releaseA();
+      releaseA();
+      const releaseBQueued = await secondOperation;
+      expect(await tabBModule.applyPendingServiceWorkerUpdate()).toBe(false);
+      releaseBQueued();
+      releaseBQueued();
+      await flushLockRelease();
+      expect(await tabBModule.applyPendingServiceWorkerUpdate()).toBe(true);
+      expect(postMessageB).toHaveBeenCalledOnce();
+
+      useTab(tabB);
+      const releaseB = await tabBModule.beginCriticalServiceWorkerOperation();
+      useTab(tabA);
+      expect(await tabAModule.applyPendingServiceWorkerUpdate()).toBe(false);
+      releaseB();
+      await flushLockRelease();
+      expect(await tabAModule.applyPendingServiceWorkerUpdate()).toBe(true);
+      expect(postMessageA).toHaveBeenCalledOnce();
+      useTab(tabB);
+      expect(await tabBModule.requestServiceWorkerReload()).toBe(true);
+      expect(reloadB).toHaveBeenCalledOnce();
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originalWindow,
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: originalNavigator,
+      });
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: originalDocument,
+      });
+      vi.resetModules();
     }
   });
 });

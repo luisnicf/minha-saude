@@ -34,6 +34,9 @@ vi.mock('../../core/database/connection', () => {
     db: {
       initialize: async () => undefined,
       query: queryImpl,
+      readSnapshot: async <T>(
+        work: (tx: { query: typeof queryImpl }) => Promise<T>
+      ): Promise<T> => work({ query: queryImpl }),
       run: runImpl,
       transaction: async (
         work: (tx: {

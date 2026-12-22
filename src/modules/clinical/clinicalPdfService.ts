@@ -654,7 +654,7 @@ export async function generateClinicalSummaryPdfBlob(
       y += 1;
     }
 
-    for (const vac of vaccinesList.slice(0, 20)) {
+    for (const vac of vaccinesList) {
       const doseInfo =
         vac.dose_number && vac.total_doses
           ? `Dose ${vac.dose_number}/${vac.total_doses}`

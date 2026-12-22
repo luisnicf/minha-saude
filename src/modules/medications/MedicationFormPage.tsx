@@ -12,6 +12,7 @@ import {
   MEDICATION_FREQUENCIES,
   MEDICATION_PRESENTATIONS,
   MEDICATION_ROUTES,
+  normalizeMedicationInput,
 } from './types';
 
 function todayIsoDate(): string {
@@ -111,27 +112,22 @@ export function MedicationFormPage() {
     event.preventDefault();
     setErrorMessage(null);
 
-    if (!name.trim()) {
-      setErrorMessage('Informe o nome do medicamento.');
-      return;
-    }
-
-    if (!dosage.trim()) {
-      setErrorMessage('Informe a dose ou concentração.');
-      return;
-    }
-
     const effectiveStart = startDate || todayIsoDate();
-    if (endDate && endDate < effectiveStart) {
+    let normalized;
+    try {
+      normalized = normalizeMedicationInput({
+        name,
+        dosage,
+        frequency,
+        schedules,
+        start_date: effectiveStart,
+        end_date: endDate || null,
+      });
+    } catch (error) {
       setErrorMessage(
-        'A data de término não pode ser anterior à data de início.'
-      );
-      return;
-    }
-
-    if (!isSos && schedules.length === 0) {
-      setErrorMessage(
-        'Adicione ao menos um horário programado ou selecione "Se necessário (SOS)".'
+        error instanceof Error
+          ? error.message
+          : 'Confira os dados do medicamento.'
       );
       return;
     }
@@ -139,14 +135,9 @@ export function MedicationFormPage() {
     setSaving(true);
     try {
       const payload = {
-        name: name.trim(),
+        ...normalized,
         presentation: presentation || undefined,
-        dosage: dosage.trim(),
         route: route || undefined,
-        frequency,
-        schedules: isSos ? [] : schedules,
-        start_date: effectiveStart,
-        end_date: endDate || null,
         doctor_id: doctorId || null,
         is_active: isActive,
         notes: notes.trim() || undefined,

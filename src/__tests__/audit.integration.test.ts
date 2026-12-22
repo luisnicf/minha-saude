@@ -104,6 +104,28 @@ vi.mock('../core/database/connection', () => ({
       stmt.free();
       return rows;
     },
+    readSnapshot: async <T>(
+      work: (tx: {
+        query: <R = Record<string, unknown>>(
+          sql: string,
+          params?: unknown[]
+        ) => Promise<R[]>;
+      }) => Promise<T>
+    ): Promise<T> =>
+      work({
+        query: async <R = Record<string, unknown>>(
+          sql: string,
+          params: unknown[] = []
+        ): Promise<R[]> => {
+          const stmt = testSqlDb.prepare(sql);
+          const clean = sanitize(params);
+          if (clean.length > 0) stmt.bind(clean);
+          const rows: R[] = [];
+          while (stmt.step()) rows.push(stmt.getAsObject() as R);
+          stmt.free();
+          return rows;
+        },
+      }),
     run: async (sql: string, params: unknown[] = []): Promise<void> => {
       testSqlDb.run(sql, sanitize(params));
     },

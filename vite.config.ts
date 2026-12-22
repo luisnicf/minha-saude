@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
+  readFileSync,
   readdirSync,
   statSync,
   writeFileSync,
@@ -28,6 +29,146 @@ function collectRelativeFiles(dir: string, rootDir: string): string[] {
   return results.sort();
 }
 
+export function createOfflineServiceWorkerSource(
+  cacheName: string,
+  precachePaths: string[]
+): string {
+  return `// Service Worker gerado automaticamente pelo build do Minha Saúde
+const CACHE_NAME = ${JSON.stringify(cacheName)};
+const CACHE_PREFIX = 'minha-saude-shell-';
+const PRECACHE_PATHS = ${JSON.stringify(precachePaths, null, 2)};
+const CRITICAL_OPERATION_LOCK =
+  'minha-saude:critical-service-worker:' +
+  new URL(self.registration.scope).pathname;
+let releaseActivationLock = null;
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => {
+        const urls = PRECACHE_PATHS.map((p) => new URL(p, self.registration.scope).toString());
+        return cache.addAll(urls);
+      })
+      .catch((error) =>
+        caches.delete(CACHE_NAME).then(() => {
+          throw error;
+        })
+      )
+      .then(() => {
+        // A primeira instalação pode assumir o controle; atualizações aguardam consentimento.
+        if (!self.registration.active) {
+          return self.skipWaiting();
+        }
+        return undefined;
+      })
+  );
+});
+
+self.addEventListener('message', (event) => {
+  if (!event.data || event.data.type !== 'SKIP_WAITING_WITH_LOCK') return;
+
+  event.waitUntil(
+    (async () => {
+      const locks = self.navigator && self.navigator.locks;
+      if (!locks || typeof locks.request !== 'function') {
+        event.source?.postMessage({
+          type: 'UPDATE_DEFERRED',
+          reason: 'coordination-unavailable',
+          scope: new URL(self.registration.scope).pathname,
+        });
+        return;
+      }
+
+      let lockAcquired = false;
+      let finishActivation;
+      const activation = new Promise((resolve) => {
+        finishActivation = resolve;
+      });
+
+      try {
+        await locks.request(
+          CRITICAL_OPERATION_LOCK,
+          { ifAvailable: true },
+          async (lock) => {
+            if (!lock) return;
+            lockAcquired = true;
+            releaseActivationLock = finishActivation;
+            await self.skipWaiting();
+            await activation;
+          }
+        );
+        if (!lockAcquired) {
+          event.source?.postMessage({
+            type: 'UPDATE_DEFERRED',
+            reason: 'critical-operation-active',
+            scope: new URL(self.registration.scope).pathname,
+          });
+        }
+      } catch (error) {
+        finishActivation();
+        releaseActivationLock = null;
+        console.error('Não foi possível coordenar a ativação do aplicativo:', error);
+        event.source?.postMessage({
+          type: 'UPDATE_DEFERRED',
+          reason: 'activation-failed',
+          scope: new URL(self.registration.scope).pathname,
+        });
+      }
+    })()
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    self.clients.claim().finally(() => {
+      releaseActivationLock?.();
+      releaseActivationLock = null;
+    })
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  const scopeUrl = new URL(self.registration.scope);
+  if (!url.pathname.startsWith(scopeUrl.pathname)) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      caches
+        .open(CACHE_NAME)
+        .then((cache) =>
+          cache.match(new URL('./index.html', self.registration.scope).toString())
+        )
+        .then((shell) => shell ?? Response.error())
+    );
+    return;
+  }
+
+  event.respondWith(
+    caches.open(CACHE_NAME).then(async (currentCache) => {
+      const current = await currentCache.match(request);
+      if (current) return current;
+
+      // Preserva chunks de abas antigas, sem misturar HTML de versões diferentes.
+      const cacheNames = await caches.keys();
+      for (const name of cacheNames) {
+        if (!name.startsWith(CACHE_PREFIX) || name === CACHE_NAME) continue;
+        const previous = await (await caches.open(name)).match(request);
+        if (previous) return previous;
+      }
+      return fetch(request);
+    })
+  );
+});
+`;
+}
+
 function offlineServiceWorkerPlugin(): Plugin {
   let outDir = 'dist';
 
@@ -43,109 +184,18 @@ function offlineServiceWorkerPlugin(): Plugin {
 
       const hash = createHash('sha256');
       for (const file of files) {
-        const stat = statSync(resolve(absOutDir, file));
-        hash.update(`${file}:${stat.size}:${Math.trunc(stat.mtimeMs)}\n`);
+        hash.update(`${file}:`);
+        hash.update(readFileSync(resolve(absOutDir, file)));
+        hash.update('\n');
       }
+      const precacheList = ['./', ...files.map((f) => `./${posix.normalize(f)}`)];
+      hash.update(
+        createOfflineServiceWorkerSource('__CACHE_NAME__', precacheList)
+      );
       const version = hash.digest('hex').slice(0, 10);
       const cacheName = `minha-saude-shell-${version}`;
 
-      const precacheList = ['./', ...files.map((f) => `./${posix.normalize(f)}`)];
-
-      const swSource = `// Service Worker gerado automaticamente pelo build do Minha Saúde
-const CACHE_NAME = ${JSON.stringify(cacheName)};
-const CACHE_PREFIX = 'minha-saude-shell-';
-const PRECACHE_PATHS = ${JSON.stringify(precacheList, null, 2)};
-
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => {
-        const urls = PRECACHE_PATHS.map((p) => new URL(p, self.registration.scope).toString());
-        return cache.addAll(urls);
-      })
-      .then(() => {
-        // Ativa imediatamente apenas na primeira instalação; em atualizações,
-        // aguarda confirmação controlada para não interromper gravações em andamento.
-        if (!self.registration.active) {
-          return self.skipWaiting();
-        }
-        return undefined;
-      })
-  );
-});
-
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    void self.skipWaiting();
-  }
-});
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
-            .map((key) => caches.delete(key))
-        )
-      )
-      .then(() => self.clients.claim())
-  );
-});
-
-self.addEventListener('fetch', (event) => {
-  const { request } = event;
-  if (request.method !== 'GET') return;
-
-  const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-
-  const scopeUrl = new URL(self.registration.scope);
-  if (!url.pathname.startsWith(scopeUrl.pathname)) return;
-
-  // Navegação SPA: tenta rede primeiro para pegar atualizações e cai no index.html em cache quando offline
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            const indexUrl = new URL('./index.html', self.registration.scope).toString();
-            void caches.open(CACHE_NAME).then((cache) => cache.put(indexUrl, copy));
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          const indexUrl = new URL('./index.html', self.registration.scope).toString();
-          return (
-            (await cache.match(indexUrl)) ||
-            (await cache.match(self.registration.scope)) ||
-            Response.error()
-          );
-        })
-    );
-    return;
-  }
-
-  // Assets estáticos (JS, CSS, WASM, fontes, ícones): cache-first com fallback de rede
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response && response.ok && response.type === 'basic') {
-          const copy = response.clone();
-          void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
-    })
-  );
-});
-`;
+      const swSource = createOfflineServiceWorkerSource(cacheName, precacheList);
 
       writeFileSync(resolve(absOutDir, 'sw.js'), swSource, 'utf-8');
     },

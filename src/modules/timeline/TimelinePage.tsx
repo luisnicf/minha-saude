@@ -164,8 +164,8 @@ export function TimelinePage() {
           id: `medlog-${log.id}`,
           category: 'medications',
           categoryLabel: 'Medicamento',
-          title: `${log.medication_name ?? 'Medicamento'} — ${log.status}`,
-          subtitle: log.medication_dosage ?? 'Registro de dose',
+          title: `${log.medication_name ?? 'Medicamento (histórico indisponível)'} — ${log.status}`,
+          subtitle: log.medication_dosage ?? 'Dose histórica indisponível',
           timestamp: log.taken_at || log.scheduled_for,
         });
       }

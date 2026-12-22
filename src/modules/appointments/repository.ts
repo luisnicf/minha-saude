@@ -207,9 +207,16 @@ export const appointmentsRepository = {
         l.address AS location_address,
         p.title AS parent_title
       FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.id AND d.deleted_at IS NULL
-      LEFT JOIN locations l ON a.location_id = l.id AND l.deleted_at IS NULL
-      LEFT JOIN appointments p ON a.parent_appointment_id = p.id AND p.deleted_at IS NULL
+      LEFT JOIN doctors d
+        ON a.doctor_id = d.id
+        AND d.profile_id = a.profile_id
+      LEFT JOIN locations l
+        ON a.location_id = l.id
+        AND l.profile_id = a.profile_id
+      LEFT JOIN appointments p
+        ON a.parent_appointment_id = p.id
+        AND p.profile_id = a.profile_id
+        AND p.deleted_at IS NULL
       WHERE a.deleted_at IS NULL AND a.profile_id = ?
       ORDER BY a.date_time ${direction};`,
       [activeProfileId]
@@ -228,9 +235,16 @@ export const appointmentsRepository = {
         l.address AS location_address,
         p.title AS parent_title
       FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.id
-      LEFT JOIN locations l ON a.location_id = l.id
-      LEFT JOIN appointments p ON a.parent_appointment_id = p.id
+      LEFT JOIN doctors d
+        ON a.doctor_id = d.id
+        AND d.profile_id = a.profile_id
+      LEFT JOIN locations l
+        ON a.location_id = l.id
+        AND l.profile_id = a.profile_id
+      LEFT JOIN appointments p
+        ON a.parent_appointment_id = p.id
+        AND p.profile_id = a.profile_id
+        AND p.deleted_at IS NULL
       WHERE a.id = ? AND a.profile_id = ? AND a.deleted_at IS NULL;`,
       [id, activeProfileId]
     );
@@ -250,8 +264,12 @@ export const appointmentsRepository = {
         l.name AS location_name,
         l.address AS location_address
       FROM appointments a
-      LEFT JOIN doctors d ON a.doctor_id = d.id
-      LEFT JOIN locations l ON a.location_id = l.id
+      LEFT JOIN doctors d
+        ON a.doctor_id = d.id
+        AND d.profile_id = a.profile_id
+      LEFT JOIN locations l
+        ON a.location_id = l.id
+        AND l.profile_id = a.profile_id
       WHERE a.deleted_at IS NULL
         AND a.profile_id = ?
         AND a.status = 'agendada'

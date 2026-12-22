@@ -418,6 +418,10 @@
 }
 
 @layer utilities {
+  .dark .bg-primary:hover {
+    color: var(--ms-on-primary-container);
+  }
+
   .font-tabular {
     font-family: 'Red Hat Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     font-variant-numeric: tabular-nums;

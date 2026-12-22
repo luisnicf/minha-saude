@@ -10,9 +10,12 @@ import {
 } from 'lucide-react';
 import {
   suppressAutoLockTemporarily,
+  withAutoLockSuppressed,
   useAppLock,
 } from '../../core/security/appLockProvider';
+import { MAX_SUPPRESSION_MS } from '../../core/security/autoLockSuppression';
 import { isValidSixDigitPin } from '../../core/security/appLockService';
+import { beginCriticalServiceWorkerOperation } from '../../core/pwa/registerServiceWorker';
 import { Modal } from '../../shared/components/Modal';
 import {
   backupService,
@@ -149,34 +152,60 @@ export function RestoreBackupModal({ open, mode, onClose, onSuccess }: Props) {
     }
 
     setSubmitting(true);
+    let releaseCriticalOperation: (() => void) | null = null;
+    let restoreCommitted = false;
     try {
-      if (isRecovery) {
-        await backupService.recoverAccessWithBackup(
-          validated.plainJson,
-          newPin
+      releaseCriticalOperation = await beginCriticalServiceWorkerOperation();
+      await withAutoLockSuppressed(async () => {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(
+          () => controller.abort(),
+          MAX_SUPPRESSION_MS - 2_000
         );
-        await refreshSecuritySettings({ preserveUnlock: true });
-        const verifyResult = await unlockWithPin(newPin);
-        if (!verifyResult.ok) {
-          throw new Error(
-            'O backup foi restaurado, mas não foi possível validar o novo PIN. Tente desbloquear manualmente.'
-          );
-        }
-      } else {
-        await backupService.importAllData(validated.plainJson, {
-          restoreSecuritySettings: validated.wasEncrypted && restoreBackupPin,
-        });
-        await refreshSecuritySettings({ preserveUnlock: true });
-      }
+        try {
+          if (isRecovery) {
+            await backupService.recoverAccessWithBackup(
+              validated.plainJson,
+              newPin,
+              { signal: controller.signal }
+            );
+            restoreCommitted = true;
+            window.clearTimeout(timeout);
+            await refreshSecuritySettings({ preserveUnlock: true });
+            const verifyResult = await unlockWithPin(newPin);
+            if (!verifyResult.ok) {
+              throw new Error(
+                'O backup foi restaurado, mas não foi possível validar o novo PIN. Tente desbloquear manualmente.'
+              );
+            }
+          } else {
+            await backupService.importAllData(validated.plainJson, {
+              restoreSecuritySettings:
+                validated.wasEncrypted && restoreBackupPin,
+              signal: controller.signal,
+            });
+            restoreCommitted = true;
+            window.clearTimeout(timeout);
+            await refreshSecuritySettings({ preserveUnlock: true });
+          }
 
-      await onSuccess();
+          await onSuccess();
+        } finally {
+          window.clearTimeout(timeout);
+        }
+      });
     } catch (error) {
-      setErrorMsg(
+      const message =
         error instanceof Error
           ? error.message
-          : 'Não foi possível concluir a restauração do backup.'
+          : 'Não foi possível concluir a restauração do backup.';
+      setErrorMsg(
+        restoreCommitted && !message.toLowerCase().includes('restaur')
+          ? `A restauração foi concluída, mas não foi possível finalizar: ${message}`
+          : message
       );
     } finally {
+      releaseCriticalOperation?.();
       setSubmitting(false);
     }
   }
@@ -346,6 +375,11 @@ export function RestoreBackupModal({ open, mode, onClose, onSuccess }: Props) {
                   <li>Registros: {validated.inspection.recordsCount}</li>
                   <li>Anexos: {validated.inspection.filesCount}</li>
                 </ul>
+                {validated.inspection.warnings.map((warning) => (
+                  <p key={warning} role="alert" className="text-coral">
+                    {warning}
+                  </p>
+                ))}
               </div>
 
               {!isRecovery &&

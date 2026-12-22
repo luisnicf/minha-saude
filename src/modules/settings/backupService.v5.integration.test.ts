@@ -11,6 +11,17 @@ const mockAttachments = new Map<
   { bytes: Uint8Array; type: string; name: string }
 >();
 
+const mockControls = vi.hoisted(() => ({
+  failNextTransaction: false,
+  getFileError: null as Error | null,
+  saveAttempts: 0,
+  saveFailureAt: 0,
+  afterSave: null as (() => void) | null,
+  afterTransactionRun: null as ((sql: string) => void) | null,
+  afterTransactionCommit: null as (() => void) | null,
+  rescheduleAllNotifications: vi.fn(async () => undefined),
+}));
+
 function sanitize(params: unknown[]): SqlValue[] {
   return params.map((p) => {
     if (p === undefined || p === null) return null;
@@ -68,14 +79,20 @@ vi.mock('@capacitor/local-notifications', () => ({
 vi.mock('../../core/storage/attachmentStorage', () => ({
   attachmentStorage: {
     saveFile: async (storageKey: string, file: File) => {
+      mockControls.saveAttempts += 1;
+      if (mockControls.saveAttempts === mockControls.saveFailureAt) {
+        throw new Error('Injected attachment write failure');
+      }
       const buf = new Uint8Array(await file.arrayBuffer());
       mockAttachments.set(storageKey, {
         bytes: buf,
         type: file.type || 'application/octet-stream',
         name: file.name,
       });
+      mockControls.afterSave?.();
     },
     getFileBlob: async (storageKey: string, mimeType?: string) => {
+      if (mockControls.getFileError) throw mockControls.getFileError;
       const entry = mockAttachments.get(storageKey);
       if (!entry) return null;
       const copy = new Uint8Array(entry.bytes.byteLength);
@@ -88,6 +105,11 @@ vi.mock('../../core/storage/attachmentStorage', () => ({
       mockAttachments.delete(storageKey);
     },
   },
+}));
+
+vi.mock('../../core/notifications/notificationSync', () => ({
+  rescheduleAllNotifications: () =>
+    mockControls.rescheduleAllNotifications(),
 }));
 
 vi.mock('../../core/database/connection', () => ({
@@ -105,6 +127,28 @@ vi.mock('../../core/database/connection', () => ({
       stmt.free();
       return rows;
     },
+    readSnapshot: async <T>(
+      work: (tx: {
+        query: <R = Record<string, unknown>>(
+          sql: string,
+          params?: unknown[]
+        ) => Promise<R[]>;
+      }) => Promise<T>
+    ): Promise<T> =>
+      work({
+        query: async <R = Record<string, unknown>>(
+          sql: string,
+          params: unknown[] = []
+        ): Promise<R[]> => {
+          const stmt = testSqlDb.prepare(sql);
+          const clean = sanitize(params);
+          if (clean.length > 0) stmt.bind(clean);
+          const rows: R[] = [];
+          while (stmt.step()) rows.push(stmt.getAsObject() as R);
+          stmt.free();
+          return rows;
+        },
+      }),
     run: async (sql: string, params: unknown[] = []): Promise<void> => {
       testSqlDb.run(sql, sanitize(params));
     },
@@ -133,6 +177,7 @@ vi.mock('../../core/database/connection', () => ({
         },
         run: async (sql: string, params: unknown[] = []) => {
           testSqlDb.run(sql, sanitize(params));
+          mockControls.afterTransactionRun?.(sql);
         },
         exec: async (sql: string) => {
           testSqlDb.exec(sql);
@@ -146,7 +191,12 @@ vi.mock('../../core/database/connection', () => ({
       testSqlDb.exec('BEGIN TRANSACTION;');
       try {
         await work(tx);
+        if (mockControls.failNextTransaction) {
+          mockControls.failNextTransaction = false;
+          throw new Error('Injected database transaction failure');
+        }
         testSqlDb.exec('COMMIT;');
+        mockControls.afterTransactionCommit?.();
       } catch (err) {
         testSqlDb.exec('ROLLBACK;');
         throw err;
@@ -158,9 +208,13 @@ vi.mock('../../core/database/connection', () => ({
 }));
 
 import { documentsRepository } from '../clinical/documentsRepository';
+import { appointmentsRepository } from '../appointments/repository';
+import { medicationsRepository } from '../medications/repository';
 import { profilesRepository } from '../profile/repository';
 import { menstrualRepository } from '../specialized/menstrualRepository';
 import { specializedRepository } from '../specialized/specializedRepository';
+import { attachmentStorage } from '../../core/storage/attachmentStorage';
+import { db } from '../../core/database/connection';
 import {
   backupService,
   CURRENT_BACKUP_SCHEMA_VERSION,
@@ -260,12 +314,21 @@ function buildLegacyBackupFixture(
   return JSON.stringify(payload);
 }
 
-describe('backupService v5 — Exportação, Restauração, Retrocompatibilidade e Criptografia', () => {
+describe('backupService v6 — Exportação, Restauração, Retrocompatibilidade e Criptografia', () => {
   beforeEach(async () => {
     await initTestDb();
+    mockControls.failNextTransaction = false;
+    mockControls.getFileError = null;
+    mockControls.saveAttempts = 0;
+    mockControls.saveFailureAt = 0;
+    mockControls.afterSave = null;
+    mockControls.afterTransactionRun = null;
+    mockControls.afterTransactionCommit = null;
+    mockControls.rescheduleAllNotifications.mockReset();
+    mockControls.rescheduleAllNotifications.mockResolvedValue(undefined);
   });
 
-  it('exporta e restaura backup v5 preservando IDs, perfis, campos opcionais e anexos das 4 novas tabelas', async () => {
+  it('exporta e restaura backup v6 preservando IDs, perfis, campos opcionais e anexos das 4 novas tabelas', async () => {
     const childProfile = await profilesRepository.createProfile({
       name: 'Lucas Dependente',
       relationship_label: 'Filho',
@@ -335,7 +398,7 @@ describe('backupService v5 — Exportação, Restauração, Retrocompatibilidade
     const exportedJson = await backupService.exportAllData();
     const parsed = JSON.parse(exportedJson) as BackupPayload;
     expect(parsed.schemaVersion).toBe(CURRENT_BACKUP_SCHEMA_VERSION);
-    expect(parsed.schemaVersion).toBe(5);
+    expect(parsed.schemaVersion).toBe(6);
     expect(parsed.tables.vaccines).toHaveLength(1);
     expect(parsed.tables.health_plans).toHaveLength(1);
     expect(parsed.tables.menstrual_cycles).toHaveLength(1);
@@ -343,11 +406,11 @@ describe('backupService v5 — Exportação, Restauração, Retrocompatibilidade
     expect(Object.keys(parsed.attachmentBlobs)).toHaveLength(2);
 
     const inspection = await backupService.inspectBackupFile(exportedJson);
-    expect(inspection.schemaVersion).toBe(5);
+    expect(inspection.schemaVersion).toBe(6);
     expect(inspection.profilesCount).toBe(2);
     expect(inspection.filesCount).toBe(2);
 
-    // Limpa banco local e restaura a partir do backup v5
+    // Limpa banco local e restaura a partir do backup v6
     await backupService.clearAllData();
     expect(await documentsRepository.listVaccines(childProfile.id)).toHaveLength(0);
     expect(await documentsRepository.listHealthPlans(DEFAULT_PROFILE_ID)).toHaveLength(0);
@@ -397,6 +460,161 @@ describe('backupService v5 — Exportação, Restauração, Retrocompatibilidade
     // Confirma isolamento por perfil após restauração
     expect(await documentsRepository.listVaccines(DEFAULT_PROFILE_ID)).toHaveLength(0);
     expect(await documentsRepository.listHealthPlans(childProfile.id)).toHaveLength(0);
+  });
+
+  it('exporta/restaura snapshots de dose mesmo após exclusão lógica do medicamento', async () => {
+    const medication = await medicationsRepository.create({
+      name: 'Medicamento histórico',
+      dosage: '10 mg',
+      frequency: '1x ao dia',
+      schedules: ['08:00'],
+      start_date: '2026-05-01',
+      is_active: true,
+      profile_id: DEFAULT_PROFILE_ID,
+    });
+    await medicationsRepository.logDose({
+      medication,
+      scheduled_for: '2026-05-02T08:00:00.000Z',
+      status: 'tomado',
+      profile_id: DEFAULT_PROFILE_ID,
+    });
+    await medicationsRepository.update(
+      medication.id,
+      {
+        name: 'Medicamento atualizado',
+        dosage: '20 mg',
+        frequency: '2x ao dia',
+        schedules: ['08:00', '20:00'],
+        start_date: '2026-05-01',
+        is_active: true,
+      },
+      DEFAULT_PROFILE_ID
+    );
+    await medicationsRepository.delete(medication.id, DEFAULT_PROFILE_ID);
+
+    const payload = JSON.parse(
+      await backupService.exportAllData()
+    ) as BackupPayload;
+    expect(payload.tables.medications).toContainEqual(
+      expect.objectContaining({
+        id: medication.id,
+        deleted_at: expect.any(String),
+      })
+    );
+    expect(payload.tables.medication_logs).toContainEqual(
+      expect.objectContaining({
+        medication_id: medication.id,
+        medication_name_snapshot: 'Medicamento histórico',
+        medication_dosage_snapshot: '10 mg',
+        medication_frequency_snapshot: '1x ao dia',
+      })
+    );
+
+    await backupService.clearAllData();
+    await backupService.importAllData(JSON.stringify(payload));
+    expect(await medicationsRepository.listMedications(DEFAULT_PROFILE_ID)).toHaveLength(0);
+    expect(await medicationsRepository.listLogs(20, DEFAULT_PROFILE_ID)).toMatchObject([
+      {
+        medication_id: medication.id,
+        medication_name: 'Medicamento histórico',
+        medication_dosage: '10 mg',
+        medication_frequency: '1x ao dia',
+      },
+    ]);
+  });
+
+  it('importa backup v5 sem inventar snapshots históricos ausentes', async () => {
+    const medication = await medicationsRepository.create({
+      name: 'Medicamento legado',
+      dosage: '5 mg',
+      frequency: '1x ao dia',
+      schedules: ['08:00'],
+      start_date: '2026-05-01',
+      is_active: true,
+      profile_id: DEFAULT_PROFILE_ID,
+    });
+    await medicationsRepository.logDose({
+      medication,
+      scheduled_for: '2026-05-02T08:00:00.000Z',
+      status: 'tomado',
+      profile_id: DEFAULT_PROFILE_ID,
+    });
+    const legacy = JSON.parse(
+      await backupService.exportAllData()
+    ) as BackupPayload;
+    legacy.schemaVersion = 5;
+    for (const row of legacy.tables.medication_logs) {
+      delete row.medication_name_snapshot;
+      delete row.medication_dosage_snapshot;
+      delete row.medication_frequency_snapshot;
+    }
+
+    await backupService.clearAllData();
+    await backupService.importAllData(JSON.stringify(legacy));
+    const restoredDose = await db.query<Record<string, unknown>>(
+      'SELECT medication_name_snapshot, medication_dosage_snapshot, medication_frequency_snapshot FROM medication_logs WHERE medication_id = ?;',
+      [medication.id]
+    );
+    expect(restoredDose[0]).toEqual({
+      medication_name_snapshot: null,
+      medication_dosage_snapshot: null,
+      medication_frequency_snapshot: null,
+    });
+    expect(await medicationsRepository.listLogs(20, DEFAULT_PROFILE_ID)).toMatchObject([
+      {
+        medication_id: medication.id,
+        medication_name: null,
+        medication_dosage: null,
+        medication_frequency: null,
+      },
+    ]);
+  });
+
+  it('preserva relações históricas com profissionais e locais excluídos no backup', async () => {
+    const doctor = await appointmentsRepository.createDoctor({
+      name: 'Profissional arquivado',
+      profile_id: DEFAULT_PROFILE_ID,
+    });
+    const location = await appointmentsRepository.createLocation({
+      name: 'Local arquivado',
+      type: 'clinica',
+      profile_id: DEFAULT_PROFILE_ID,
+    });
+    const appointment = await appointmentsRepository.createAppointment({
+      title: 'Consulta histórica',
+      date_time: '2026-05-02T08:00:00.000Z',
+      doctor_id: doctor.id,
+      location_id: location.id,
+      profile_id: DEFAULT_PROFILE_ID,
+    });
+    await appointmentsRepository.deleteDoctor(doctor.id, DEFAULT_PROFILE_ID);
+    await appointmentsRepository.deleteLocation(location.id, DEFAULT_PROFILE_ID);
+
+    const backup = await backupService.exportAllData();
+    const payload = JSON.parse(backup) as BackupPayload;
+    expect(payload.tables.doctors).toContainEqual(
+      expect.objectContaining({ id: doctor.id, deleted_at: expect.any(String) })
+    );
+    expect(payload.tables.locations).toContainEqual(
+      expect.objectContaining({ id: location.id, deleted_at: expect.any(String) })
+    );
+    expect(payload.tables.appointments).toContainEqual(
+      expect.objectContaining({
+        id: appointment.id,
+        doctor_id: doctor.id,
+        location_id: location.id,
+      })
+    );
+
+    await backupService.clearAllData();
+    await backupService.importAllData(backup);
+    expect(await appointmentsRepository.listDoctors(DEFAULT_PROFILE_ID)).toHaveLength(0);
+    expect(await appointmentsRepository.listLocations(DEFAULT_PROFILE_ID)).toHaveLength(0);
+    expect(await appointmentsRepository.getAppointmentById(appointment.id, DEFAULT_PROFILE_ID))
+      .toMatchObject({
+        doctor_name: 'Profissional arquivado',
+        location_name: 'Local arquivado',
+      });
   });
 
   it('mantém retrocompatibilidade com backups v4, v3, v2 e v1 sem as tabelas novas', async () => {
@@ -484,6 +702,12 @@ describe('backupService v5 — Exportação, Restauração, Retrocompatibilidade
       ) VALUES (?, ?, 'custom_document', 'doc-1', 'valido.pdf', 'application/pdf', 'custom/valido.pdf', 12, ?, ?);`,
       ['att-custom-1', DEFAULT_PROFILE_ID, now, now]
     );
+    await attachmentStorage.saveFile(
+      'custom/valido.pdf',
+      new File(['conteúdo válido'], 'valido.pdf', {
+        type: 'application/pdf',
+      })
+    );
 
     const exported = JSON.parse(
       await backupService.exportAllData()
@@ -500,5 +724,307 @@ describe('backupService v5 — Exportação, Restauração, Retrocompatibilidade
     await expect(
       backupService.importAllData(JSON.stringify(exported))
     ).rejects.toThrow(/sem registro correspondente/i);
+  });
+
+  it('não exporta backup válido quando um anexo ativo não pode ser lido', async () => {
+    await documentsRepository.createVaccine(
+      {
+        profile_id: DEFAULT_PROFILE_ID,
+        name: 'Vacina com anexo indisponível',
+        applied_at: '2026-06-01',
+      },
+      [new File(['conteúdo'], 'vacina.pdf', { type: 'application/pdf' })]
+    );
+    mockControls.getFileError = new Error('IndexedDB read failure');
+
+    await expect(backupService.exportAllData()).rejects.toThrow(
+      'IndexedDB read failure'
+    );
+  });
+
+  it('rejeita metadados de anexos sem blob em backup v5', async () => {
+    await documentsRepository.createVaccine(
+      {
+        profile_id: DEFAULT_PROFILE_ID,
+        name: 'Vacina sem blob no backup',
+        applied_at: '2026-06-01',
+      },
+      [new File(['conteúdo'], 'vacina.pdf', { type: 'application/pdf' })]
+    );
+    const exported = JSON.parse(
+      await backupService.exportAllData()
+    ) as BackupPayload;
+    delete exported.attachmentBlobs[
+      String(exported.tables.attachments[0].file_path)
+    ];
+
+    await expect(
+      backupService.inspectBackupFile(JSON.stringify(exported))
+    ).rejects.toThrow(/anexo\(s\) ativo\(s\).*arquivo correspondente/i);
+  });
+
+  it('sinaliza anexos sem blob em backups legados e preserva a compatibilidade', async () => {
+    const legacy = JSON.parse(
+      buildLegacyBackupFixture(4)
+    ) as BackupPayload;
+    legacy.tables.attachments = [
+      {
+        id: 'legacy-attachment',
+        profile_id: DEFAULT_PROFILE_ID,
+        entity_type: 'custom_document',
+        entity_id: 'legacy-document',
+        file_name: 'documento-antigo.pdf',
+        mime_type: 'application/pdf',
+        file_path: 'legacy/documento-antigo.pdf',
+        file_size: 12,
+        created_at: '2026-06-01T12:00:00.000Z',
+        updated_at: '2026-06-01T12:00:00.000Z',
+        deleted_at: null,
+      },
+    ];
+
+    const inspection = await backupService.inspectBackupFile(
+      JSON.stringify(legacy)
+    );
+    expect(inspection.warnings).toHaveLength(1);
+    expect(inspection.warnings[0]).toMatch(/Backup legado v4/);
+    await expect(
+      backupService.importAllData(JSON.stringify(legacy))
+    ).resolves.toMatchObject({ filesCount: 0 });
+  });
+
+  it('remapeia caminhos coincidentes e não desfaz restore por falha de notificação', async () => {
+    await documentsRepository.createVaccine(
+      {
+        profile_id: DEFAULT_PROFILE_ID,
+        name: 'Vacina antes do restore',
+        applied_at: '2026-06-01',
+      },
+      [new File(['bytes antigos'], 'vacina.pdf', { type: 'application/pdf' })]
+    );
+    const original = (await documentsRepository.listVaccines(DEFAULT_PROFILE_ID))[0];
+    const originalPath = original.attachments[0].file_path;
+    const exported = JSON.parse(
+      await backupService.exportAllData()
+    ) as BackupPayload;
+    exported.tables.vaccines[0].name = 'Vacina restaurada';
+    exported.attachmentBlobs[originalPath].base64 = btoa('bytes novos');
+
+    mockControls.rescheduleAllNotifications.mockRejectedValueOnce(
+      new Error('Notification scheduling failure')
+    );
+    const result = await backupService.importAllData(JSON.stringify(exported));
+
+    expect(result.notificationsRescheduled).toBe(false);
+    const restored = (await documentsRepository.listVaccines(DEFAULT_PROFILE_ID))[0];
+    expect(restored.name).toBe('Vacina restaurada');
+    expect(restored.attachments[0].file_path).not.toBe(originalPath);
+    expect(mockAttachments.has(originalPath)).toBe(false);
+    const restoredBytes = mockAttachments.get(
+      restored.attachments[0].file_path
+    )?.bytes;
+    expect(new TextDecoder().decode(restoredBytes)).toBe('bytes novos');
+  });
+
+  it('preserva banco e anexos anteriores quando a transação do restore falha', async () => {
+    await documentsRepository.createVaccine(
+      {
+        profile_id: DEFAULT_PROFILE_ID,
+        name: 'Vacina anterior',
+        applied_at: '2026-06-01',
+      },
+      [new File(['bytes antigos'], 'vacina.pdf', { type: 'application/pdf' })]
+    );
+    const original = (await documentsRepository.listVaccines(DEFAULT_PROFILE_ID))[0];
+    const originalPath = original.attachments[0].file_path;
+    const exported = JSON.parse(
+      await backupService.exportAllData()
+    ) as BackupPayload;
+    exported.tables.vaccines[0].name = 'Vacina que não deve ser restaurada';
+    exported.attachmentBlobs[originalPath].base64 = btoa('bytes novos');
+    mockControls.failNextTransaction = true;
+
+    await expect(
+      backupService.importAllData(JSON.stringify(exported))
+    ).rejects.toThrow('Injected database transaction failure');
+
+    const stillOriginal = (await documentsRepository.listVaccines(DEFAULT_PROFILE_ID))[0];
+    expect(stillOriginal.name).toBe('Vacina anterior');
+    expect(stillOriginal.attachments[0].file_path).toBe(originalPath);
+    expect(mockAttachments.size).toBe(1);
+    expect(
+      new TextDecoder().decode(mockAttachments.get(originalPath)?.bytes)
+    ).toBe('bytes antigos');
+  });
+
+  it('remove arquivos temporários escritos parcialmente quando o staging falha', async () => {
+    for (const [index, name] of ['arquivo-a.pdf', 'arquivo-b.pdf'].entries()) {
+      await documentsRepository.createVaccine(
+        {
+          profile_id: DEFAULT_PROFILE_ID,
+          name: `Vacina ${index}`,
+          applied_at: '2026-06-01',
+        },
+        [new File([`conteúdo ${index}`], name, { type: 'application/pdf' })]
+      );
+    }
+    const exported = await backupService.exportAllData();
+    mockControls.saveAttempts = 0;
+    mockControls.saveFailureAt = 2;
+
+    await expect(backupService.importAllData(exported)).rejects.toThrow(
+      'Injected attachment write failure'
+    );
+    expect(
+      await documentsRepository.listVaccines(DEFAULT_PROFILE_ID)
+    ).toHaveLength(2);
+  });
+
+  it('aborta o staging no timeout e limpa os anexos temporários sem tocar no banco', async () => {
+    await documentsRepository.createVaccine(
+      {
+        profile_id: DEFAULT_PROFILE_ID,
+        name: 'Vacina antes do timeout',
+        applied_at: '2026-06-01',
+      },
+      [new File(['arquivo original'], 'original.pdf', { type: 'application/pdf' })]
+    );
+    const original = (await documentsRepository.listVaccines(DEFAULT_PROFILE_ID))[0];
+    const originalPath = original.attachments[0].file_path;
+    const exported = JSON.parse(
+      await backupService.exportAllData()
+    ) as BackupPayload;
+    exported.tables.vaccines[0].name = 'Não deve ser restaurada';
+
+    const controller = new AbortController();
+    mockControls.afterSave = () => controller.abort();
+
+    await expect(
+      backupService.importAllData(JSON.stringify(exported), {
+        signal: controller.signal,
+      })
+    ).rejects.toThrow(/interrompida/i);
+
+    expect(
+      (await documentsRepository.listVaccines(DEFAULT_PROFILE_ID))[0].name
+    ).toBe('Vacina antes do timeout');
+    expect([...mockAttachments.keys()]).toEqual([originalPath]);
+  });
+
+  it('faz rollback quando o timeout ocorre durante a transação', async () => {
+    await documentsRepository.createVaccine({
+      profile_id: DEFAULT_PROFILE_ID,
+      name: 'Vacina antes da transação',
+      applied_at: '2026-06-01',
+    });
+    const exported = JSON.parse(
+      await backupService.exportAllData()
+    ) as BackupPayload;
+    exported.tables.vaccines[0].name = 'Não deve ser restaurada';
+
+    const controller = new AbortController();
+    mockControls.afterTransactionRun = (sql) => {
+      if (sql.startsWith('DELETE FROM')) controller.abort();
+    };
+
+    await expect(
+      backupService.importAllData(JSON.stringify(exported), {
+        signal: controller.signal,
+      })
+    ).rejects.toThrow(/interrompida/i);
+
+    expect(
+      (await documentsRepository.listVaccines(DEFAULT_PROFILE_ID))[0].name
+    ).toBe('Vacina antes da transação');
+  });
+
+  it('não reporta cancelamento quando o sinal expira depois do commit', async () => {
+    await documentsRepository.createVaccine({
+      profile_id: DEFAULT_PROFILE_ID,
+      name: 'Vacina original',
+      applied_at: '2026-06-01',
+    });
+    const exported = JSON.parse(
+      await backupService.exportAllData()
+    ) as BackupPayload;
+    exported.tables.vaccines[0].name = 'Vacina restaurada';
+
+    const controller = new AbortController();
+    mockControls.afterTransactionCommit = () => controller.abort();
+
+    await expect(
+      backupService.importAllData(JSON.stringify(exported), {
+        signal: controller.signal,
+      })
+    ).resolves.toMatchObject({ recordsCount: expect.any(Number) });
+
+    expect(controller.signal.aborted).toBe(true);
+    expect(
+      (await documentsRepository.listVaccines(DEFAULT_PROFILE_ID))[0].name
+    ).toBe('Vacina restaurada');
+    expect(mockAttachments.size).toBe(0);
+  });
+
+  it('preserva o estado anterior quando a transação de recuperação de acesso falha', async () => {
+    await documentsRepository.createVaccine(
+      {
+        profile_id: DEFAULT_PROFILE_ID,
+        name: 'Vacina local preservada',
+        applied_at: '2026-06-01',
+      },
+      [new File(['arquivo atual'], 'vacina.pdf', { type: 'application/pdf' })]
+    );
+    const exported = await backupService.exportAllData();
+
+    await documentsRepository.createVaccine({
+      profile_id: DEFAULT_PROFILE_ID,
+      name: 'Registro local adicional',
+      applied_at: '2026-06-02',
+    });
+    mockControls.failNextTransaction = true;
+
+    await expect(
+      backupService.recoverAccessWithBackup(exported, '123456')
+    ).rejects.toThrow('Injected database transaction failure');
+
+    const localVaccines = await documentsRepository.listVaccines(
+      DEFAULT_PROFILE_ID
+    );
+    expect(localVaccines.map((vaccine) => vaccine.name)).toEqual([
+      'Registro local adicional',
+      'Vacina local preservada',
+    ]);
+    expect(mockAttachments.size).toBe(1);
+    expect(
+      [...mockAttachments.keys()].every((key) => !key.startsWith('backup_restore/'))
+    ).toBe(true);
+  });
+
+  it('mantém a recuperação concluída mesmo se o reagendamento de notificações falhar', async () => {
+    await documentsRepository.createVaccine({
+      profile_id: DEFAULT_PROFILE_ID,
+      name: 'Vacina do backup de recuperação',
+      applied_at: '2026-06-01',
+    });
+    const exported = await backupService.exportAllData();
+
+    mockControls.rescheduleAllNotifications.mockRejectedValueOnce(
+      new Error('Notification scheduling failure')
+    );
+    const result = await backupService.recoverAccessWithBackup(
+      exported,
+      '123456'
+    );
+
+    expect(result.notificationsRescheduled).toBe(false);
+    expect(
+      (await documentsRepository.listVaccines(DEFAULT_PROFILE_ID)).map(
+        (vaccine) => vaccine.name
+      )
+    ).toEqual(['Vacina do backup de recuperação']);
+    const pinRows = await db.query<{ value: string }>(
+      `SELECT value FROM app_settings WHERE key = 'security_pin_hash';`
+    );
+    expect(pinRows[0]?.value).toMatch(/^pbkdf2\$100000\$/);
   });
 });

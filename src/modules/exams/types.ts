@@ -4,6 +4,18 @@ export type ExamStatus =
   | 'realizado'
   | 'resultado_disponivel';
 
+export function getNewExamDefaults(): {
+  status: ExamStatus;
+  requested_at: string;
+  performed_at: string;
+} {
+  return {
+    status: 'solicitado',
+    requested_at: '',
+    performed_at: '',
+  };
+}
+
 export interface ExamAttachment {
   id: string;
   entity_type: string;

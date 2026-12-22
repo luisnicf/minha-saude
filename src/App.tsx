@@ -22,6 +22,8 @@ import { flushPendingAttachmentDeletions } from './core/storage/attachmentCleanu
 import { nativeFileService } from './core/storage/nativeFileService';
 import { AppShell } from './shared/components/AppShell';
 import { AppLockOverlay } from './shared/components/AppLockOverlay';
+import { ErrorBoundary } from './shared/components/ErrorBoundary';
+import { ServiceWorkerUpdateNotice } from './shared/components/ServiceWorkerUpdateNotice';
 import { ThemeProvider } from './shared/theme/ThemeProvider';
 import { OnboardingGate } from './modules/onboarding/OnboardingGate';
 import { ProfileProvider } from './modules/profile/ProfileProvider';
@@ -304,15 +306,17 @@ function AppLockGate({
   );
 
   return (
-    <ProfileProvider>
-      <OnboardingGate>
-        {useHashRouter ? (
-          <HashRouter>{routesTree}</HashRouter>
-        ) : (
-          <BrowserRouter basename={routerBase}>{routesTree}</BrowserRouter>
-        )}
-      </OnboardingGate>
-    </ProfileProvider>
+    <ErrorBoundary>
+      <ProfileProvider>
+        <OnboardingGate>
+          {useHashRouter ? (
+            <HashRouter>{routesTree}</HashRouter>
+          ) : (
+            <BrowserRouter basename={routerBase}>{routesTree}</BrowserRouter>
+          )}
+        </OnboardingGate>
+      </ProfileProvider>
+    </ErrorBoundary>
   );
 }
 
@@ -536,6 +540,7 @@ export function App() {
           </button>
         </div>
       )}
+      <ServiceWorkerUpdateNotice />
       <AppLockProvider>
         <AppLockGate routerBase={routerBase} useHashRouter={useHashRouter} />
       </AppLockProvider>
