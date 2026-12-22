@@ -28,7 +28,15 @@ jobs:
       - name: Configurar Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-37'
+          packages: 'platform-tools platforms;android-37.0'
+
+      - name: Compatibilizar diretório Android SDK 37
+        run: |
+          SDK_PLATFORMS="${ANDROID_HOME}/platforms"
+          test -d "$SDK_PLATFORMS/android-37.0"
+          if [ ! -e "$SDK_PLATFORMS/android-37" ]; then
+            ln -s android-37.0 "$SDK_PLATFORMS/android-37"
+          fi
 
       - name: Instalar dependências
         run: npm install
