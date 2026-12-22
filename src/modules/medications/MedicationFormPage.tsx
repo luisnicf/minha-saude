@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useProfile } from '../profile/ProfileProvider';
 import { format } from 'date-fns';
 import { ArrowLeft, Clock, Plus, Save, X } from 'lucide-react';
 import { appointmentsRepository } from '../appointments/repository';
@@ -20,6 +21,7 @@ function todayIsoDate(): string {
 export function MedicationFormPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { activeProfileId } = useProfile();
   const isEditing = Boolean(id);
 
   const [doctors, setDoctors] = useState<Doctor[]>([]);
@@ -46,11 +48,11 @@ export function MedicationFormPage() {
   const loadForm = useCallback(async () => {
     setLoading(true);
     try {
-      const docs = await appointmentsRepository.listDoctors();
+      const docs = await appointmentsRepository.listDoctors(activeProfileId);
       setDoctors(docs);
 
       if (id) {
-        const med = await medicationsRepository.getById(id);
+        const med = await medicationsRepository.getById(id, activeProfileId);
         if (!med) {
           setNotFound(true);
           setErrorMessage('Medicamento não encontrado.');
@@ -80,7 +82,7 @@ export function MedicationFormPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, activeProfileId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadForm());
@@ -151,9 +153,9 @@ export function MedicationFormPage() {
       };
 
       if (isEditing && id) {
-        await medicationsRepository.update(id, payload);
+        await medicationsRepository.update(id, payload, activeProfileId);
       } else {
-        await medicationsRepository.create(payload);
+        await medicationsRepository.create({ ...payload, profile_id: activeProfileId });
       }
 
       navigate('/medicamentos', { replace: true });

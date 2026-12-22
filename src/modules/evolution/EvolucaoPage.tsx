@@ -7,6 +7,7 @@ import {
   BookOpen,
   Clock,
   FileText,
+  LayoutGrid,
   Moon,
   Pill,
   Plus,
@@ -32,7 +33,7 @@ import { medicationsRepository } from '../medications/repository';
 import type { MedicationLog } from '../medications/types';
 
 type RangeDays = 7 | 30 | 90;
-type EvolutionTab = 'fisico' | 'sono' | 'humor' | 'rotina';
+type EvolutionTab = 'todos' | 'fisico' | 'sono' | 'humor' | 'rotina';
 
 function formatSafeIso(iso: string, pattern: string, withLocale = false): string {
   const parsed = parseISO(iso);
@@ -43,10 +44,10 @@ function formatSafeIso(iso: string, pattern: string, withLocale = false): string
 }
 
 export function EvolucaoPage() {
-  const { activeProfile, activeProfileId } = useProfile();
+  const { activeProfileId } = useProfile();
 
   const [days, setDays] = useState<RangeDays>(30);
-  const [activeTab, setActiveTab] = useState<EvolutionTab>('fisico');
+  const [activeTab, setActiveTab] = useState<EvolutionTab>('todos');
   const [loading, setLoading] = useState(true);
   const [moods, setMoods] = useState<MoodEntry[]>([]);
   const [sleeps, setSleeps] = useState<SleepEntry[]>([]);
@@ -183,23 +184,18 @@ export function EvolucaoPage() {
     };
   }, [bloodPressures]);
 
-  const showPhysical = activeTab === 'fisico';
-  const showSleep = activeTab === 'sono';
-  const showMood = activeTab === 'humor';
-  const showRoutine = activeTab === 'rotina';
+  const showPhysical = activeTab === 'todos' || activeTab === 'fisico';
+  const showSleep = activeTab === 'todos' || activeTab === 'sono';
+  const showMood = activeTab === 'todos' || activeTab === 'humor';
+  const showRoutine = activeTab === 'todos' || activeTab === 'rotina';
 
   return (
     <div className="space-y-5 px-4 pt-4 pb-8 sm:px-5">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
-            Saúde e Bem-estar • {activeProfile?.name ?? 'Perfil'}
-          </p>
-          <h1 className="font-display text-2xl text-on-surface">Evolução</h1>
-        </div>
+      <header className="flex items-center justify-between gap-2">
+        <h1 className="font-display text-2xl text-on-surface">Evolução</h1>
         <Link
           to="/historico"
-          className="ms-glass-subtle inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-on-surface hover:bg-surface-container-lowest/90"
+          className="ms-glass-subtle inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-on-surface hover:bg-surface-container-lowest/90"
         >
           <Clock className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           <span>Linha do tempo</span>
@@ -207,14 +203,15 @@ export function EvolucaoPage() {
       </header>
 
       <div className="space-y-2.5">
-        {/* Abas exclusivas por categoria (exibe uma área por vez, sem sobrecarregar a rolagem) */}
+        {/* Filtros por categoria (Todos ou categoria individual) */}
         <div
           role="tablist"
-          aria-label="Categorias de Saúde e Bem-estar"
-          className="grid grid-cols-4 gap-1.5"
+          aria-label="Categorias de evolução"
+          className="grid grid-cols-3 gap-1.5 min-[420px]:grid-cols-5"
         >
           {(
             [
+              { key: 'todos', label: 'Todos', icon: LayoutGrid },
               { key: 'fisico', label: 'Física', icon: Activity },
               { key: 'sono', label: 'Sono', icon: Moon },
               { key: 'humor', label: 'Humor', icon: Smile },
@@ -283,80 +280,6 @@ export function EvolucaoPage() {
         </div>
       ) : (
         <div className="space-y-4">
-          {/* Rotina e Bem-estar: Adesão a Medicamentos */}
-          {showRoutine && (
-            <section
-              aria-label="Adesão a medicamentos"
-              className="ms-glass-card rounded-2xl p-4"
-            >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-sage text-primary">
-                  <Pill className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-semibold text-on-surface">
-                    Adesão a medicamentos ({days} dias)
-                  </h2>
-                  <p className="text-xs text-on-surface-variant">
-                    {adherenceSummary
-                      ? `${adherenceSummary.total} dose(s) registrada(s)`
-                      : 'Sem registros de doses no período'}
-                  </p>
-                </div>
-              </div>
-
-              <Link
-                to="/medicamentos"
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-primary hover:bg-surface-container-high"
-              >
-                <span>Abrir</span>
-              </Link>
-            </div>
-
-            {adherenceSummary ? (
-              <div className="mt-3 space-y-2.5">
-                <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-container-high">
-                  <div
-                    className="h-full rounded-full bg-primary transition-all"
-                    style={{ width: `${adherenceSummary.rate}%` }}
-                  />
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-center font-tabular">
-                  <div className="rounded-lg bg-surface-container p-2">
-                    <p className="text-[11px] text-on-surface-variant">
-                      Adesão
-                    </p>
-                    <p className="mt-0.5 text-sm font-semibold text-primary">
-                      {adherenceSummary.rate}%
-                    </p>
-                  </div>
-                  <div className="rounded-lg bg-surface-container p-2">
-                    <p className="text-[11px] text-on-surface-variant">
-                      Tomadas
-                    </p>
-                    <p className="mt-0.5 text-sm font-semibold text-on-surface">
-                      {adherenceSummary.taken}
-                    </p>
-                  </div>
-                  <div className="rounded-lg bg-surface-container p-2">
-                    <p className="text-[11px] text-on-surface-variant">
-                      Adiadas / Ign.
-                    </p>
-                    <p className="mt-0.5 text-sm font-semibold text-on-surface">
-                      {adherenceSummary.delayed + adherenceSummary.skipped}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <p className="mt-3 text-xs text-on-surface-variant">
-                Registre suas doses diárias para acompanhar sua taxa de adesão.
-              </p>
-            )}
-            </section>
-          )}
-
           {/* Humor */}
           {showMood && (
             <section
@@ -669,9 +592,81 @@ export function EvolucaoPage() {
             </section>
           )}
 
-          {/* Exames e Rotina */}
+          {/* Rotina e Bem-estar: Adesão a Medicamentos + Exames e Diário */}
           {showRoutine && (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <>
+              <section
+                aria-label="Adesão a medicamentos"
+                className="ms-glass-card rounded-2xl p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-tint-sage text-primary">
+                      <Pill className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-on-surface">
+                        Adesão a medicamentos ({days} dias)
+                      </h2>
+                      <p className="text-xs text-on-surface-variant">
+                        {adherenceSummary
+                          ? `${adherenceSummary.total} dose(s) registrada(s)`
+                          : 'Sem registros de doses no período'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <Link
+                    to="/medicamentos"
+                    className="inline-flex min-h-[44px] items-center gap-1 rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-primary hover:bg-surface-container-high"
+                  >
+                    <span>Abrir</span>
+                  </Link>
+                </div>
+
+                {adherenceSummary ? (
+                  <div className="mt-3 space-y-2.5">
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-container-high">
+                      <div
+                        className="h-full rounded-full bg-primary transition-all"
+                        style={{ width: `${adherenceSummary.rate}%` }}
+                      />
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-center font-tabular">
+                      <div className="rounded-lg bg-surface-container p-2">
+                        <p className="text-[11px] text-on-surface-variant">
+                          Adesão
+                        </p>
+                        <p className="mt-0.5 text-sm font-semibold text-primary">
+                          {adherenceSummary.rate}%
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-surface-container p-2">
+                        <p className="text-[11px] text-on-surface-variant">
+                          Tomadas
+                        </p>
+                        <p className="mt-0.5 text-sm font-semibold text-on-surface">
+                          {adherenceSummary.taken}
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-surface-container p-2">
+                        <p className="text-[11px] text-on-surface-variant">
+                          Adiadas / Ign.
+                        </p>
+                        <p className="mt-0.5 text-sm font-semibold text-on-surface">
+                          {adherenceSummary.delayed + adherenceSummary.skipped}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-3 text-xs text-on-surface-variant">
+                    Registre suas doses diárias para acompanhar sua taxa de adesão.
+                  </p>
+                )}
+              </section>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <section
                 aria-label="Exames recentes"
                 className="ms-glass-card rounded-2xl p-4"
@@ -773,6 +768,7 @@ export function EvolucaoPage() {
                 )}
               </section>
             </div>
+            </>
           )}
 
           <p className="px-1 text-center text-[11px] leading-relaxed text-on-surface-variant">

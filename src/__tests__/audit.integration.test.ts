@@ -327,8 +327,8 @@ describe('Auditoria Independente — Fluxos Completos com SQLite Real (sql.js)',
     expect(upgradedRows[0].value.startsWith('pbkdf2$100000$')).toBe(true);
 
     // Alterar ou desativar PIN sem PIN atual deve falhar
-    await expect(appLockService.setPin('111111')).rejects.toThrow(/PIN atual/i);
-    await expect(appLockService.clearPin()).rejects.toThrow(/PIN atual/i);
+    await expect(appLockService.setPin('111111')).rejects.toThrow(/senha atual/i);
+    await expect(appLockService.clearPin()).rejects.toThrow(/senha atual/i);
 
     // 5 tentativas incorretas devem ativar bloqueio progressivo de 30s
     for (let i = 0; i < 4; i++) {

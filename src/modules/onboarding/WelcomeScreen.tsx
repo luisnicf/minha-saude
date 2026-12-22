@@ -95,7 +95,7 @@ export function WelcomeScreen({
           </h1>
           <p className="text-[15px] leading-relaxed text-[#4A5C55]">
             {isLegacyMigration
-              ? 'Encontramos seus registros neste aparelho. Conclua a identificação e o PIN sem perder nenhum dado.'
+              ? 'Encontramos seus registros neste aparelho. Conclua a identificação e a senha sem perder nenhum dado.'
               : 'Seu prontuário pessoal, seus exames e sua evolução reunidos em um só lugar.'}
           </p>
           <AuthorialEcgPulse />
@@ -252,7 +252,7 @@ export function WelcomeScreen({
             className="h-3.5 w-3.5 shrink-0 text-[#0E6B4E]"
             aria-hidden="true"
           />
-          <span>100% offline e local • Protegido por PIN de 6 dígitos</span>
+          <span>100% offline e local • Protegido por senha de 6 dígitos</span>
         </footer>
       </main>
     </OnboardingCanvas>

@@ -1,25 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  ArrowRight,
   Building2,
   Check,
   ChevronDown,
   ClipboardList,
   Edit3,
   Layers,
-  Lock,
-  Moon,
   Plus,
-  Settings,
-  Sun,
   Trash2,
   UserCircle2,
   Users,
 } from 'lucide-react';
-import { useAppLock } from '../../core/security/appLockProvider';
 import { Modal } from '../../shared/components/Modal';
 import { PatientAvatar } from '../../shared/components/PatientAvatar';
-import { useTheme } from '../../shared/theme/ThemeProvider';
+import { clinicalRepository } from '../clinical/repository';
+import { calculateAgeYears, type ClinicalProfile } from '../clinical/types';
 import { useProfile } from './ProfileProvider';
 import {
   PROFILE_ACCENT_STYLES,
@@ -29,28 +26,37 @@ import {
 
 const OPTIONAL_MODULES = [
   {
+    key: 'saude_mulher',
+    label: 'Saúde da Mulher',
+    description:
+      'Calendário menstrual, histórico do ciclo, sintomas e estimativas informativas.',
+    to: '/minha-saude/saude-mulher',
+  },
+  {
+    key: 'saude_homem',
+    label: 'Saúde do Homem',
+    description:
+      'Acompanhamento preventivo, exames, indicadores físicos e hábitos.',
+    to: '/minha-saude/saude-homem',
+  },
+  {
     key: 'saude_infantil',
-    label: 'Saúde infantil',
-    description: 'Acompanhamento de crescimento e rotina infantil.',
+    label: 'Saúde da Criança',
+    description:
+      'Crescimento, carteira de vacinação vinculada, desenvolvimento e rotina.',
+    to: '/minha-saude/saude-infantil',
   },
   {
     key: 'saude_idoso',
-    label: 'Saúde do idoso',
-    description: 'Apoio à organização de rotina e cuidados.',
-  },
-  {
-    key: 'saude_feminina_masculina',
-    label: 'Saúde feminina e masculina',
-    description: 'Preferências específicas de acompanhamento, opcionais.',
+    label: 'Saúde do Idoso',
+    description:
+      'Condições clínicas, medicamentos, mobilidade, quedas e cuidadores.',
+    to: '/minha-saude/saude-idoso',
   },
 ] as const;
 
 export function PerfilPage() {
   const navigate = useNavigate();
-  const { theme, toggleTheme } = useTheme();
-  const isDark = theme === 'dark';
-
-  const { settings: lockSettings, biometricAvailable, lockNow } = useAppLock();
 
   const {
     profiles,
@@ -81,6 +87,38 @@ export function PerfilPage() {
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [modulesExpanded, setModulesExpanded] = useState(false);
+  const [clinicalId, setClinicalId] = useState<ClinicalProfile | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void clinicalRepository
+      .getIdentification(activeProfileId)
+      .then((res) => {
+        if (active) setClinicalId(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [activeProfileId]);
+
+  const activeAgeYears = calculateAgeYears(clinicalId?.birth_date);
+
+  function isModuleSuggested(moduleKey: string): boolean {
+    if (moduleKey === 'saude_infantil') {
+      return activeAgeYears !== null && activeAgeYears <= 12;
+    }
+    if (moduleKey === 'saude_idoso') {
+      return activeAgeYears !== null && activeAgeYears >= 60;
+    }
+    if (moduleKey === 'saude_mulher') {
+      return clinicalId?.biological_sex === 'feminino';
+    }
+    if (moduleKey === 'saude_homem') {
+      return clinicalId?.biological_sex === 'masculino';
+    }
+    return false;
+  }
 
   async function handleCreateProfile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -164,13 +202,6 @@ export function PerfilPage() {
 
   return (
     <div className="space-y-5 px-4 pt-4 pb-8 sm:px-5">
-      <header className="space-y-1">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
-          Identidade, segurança e preferências
-        </p>
-        <h1 className="font-display text-2xl text-on-surface">Perfil</h1>
-      </header>
-
       {errorMsg && (
         <div
           role="alert"
@@ -180,12 +211,12 @@ export function PerfilPage() {
         </div>
       )}
 
-      {/* Foto e Identificação do Paciente Ativo (Modern Glass) */}
+      {/* Foto e Identificação do Paciente Ativo */}
       <section
         aria-label="Foto e identificação do perfil ativo"
-        className="ms-glass-card flex flex-col items-center gap-4 rounded-2xl p-5 text-center sm:flex-row sm:items-center sm:justify-between sm:text-left"
+        className="ms-glass-card flex items-center justify-between gap-4 rounded-2xl p-5"
       >
-        <div className="flex flex-col items-center gap-3.5 sm:flex-row sm:items-center">
+        <div className="flex min-w-0 items-center gap-3.5">
           <PatientAvatar
             profileId={activeProfileId}
             name={activeProfile?.name}
@@ -193,86 +224,21 @@ export function PerfilPage() {
             size="lg"
             editable
           />
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-primary">
-              Perfil ativo
-            </p>
-            <h2 className="truncate font-display text-xl text-on-surface">
-              {activeProfile?.name ?? 'Meu perfil'}
-            </h2>
-            <p className="text-xs text-on-surface-variant">
-              {activeProfile?.relationship_label ?? 'Titular'} • Armazenamento
-              local offline
-            </p>
-            <p className="mt-0.5 text-[11px] text-on-surface-variant">
-              Toque na foto para importar, substituir ou remover.
-            </p>
-          </div>
+          <h1 className="truncate font-display text-xl text-on-surface">
+            {activeProfile?.name ?? 'Meu perfil'}
+          </h1>
         </div>
 
         {activeProfile && (
-          <div className="flex shrink-0 items-center gap-2">
-            <Link
-              to="/ficha-clinica"
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
-            >
-              <ClipboardList className="h-4 w-4" aria-hidden="true" />
-              <span>Prontuário</span>
-            </Link>
-            <button
-              type="button"
-              onClick={() => startEditing(activeProfile)}
-              aria-label="Editar perfil ativo"
-              className="flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center rounded-full bg-surface-container text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
-            >
-              <Edit3 className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </section>
-
-      {/* Segurança: PIN e Biometria */}
-      <section
-        aria-label="Segurança, PIN e biometria"
-        className="ms-glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl p-4"
-      >
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-tint-sage text-primary">
-            <Lock className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div>
-            <h2 className="text-sm font-semibold text-on-surface">
-              Segurança: PIN e Biometria
-            </h2>
-            <p className="text-xs text-on-surface-variant">
-              {lockSettings.hasPin ? 'PIN de 6 dígitos ativo' : 'PIN pendente'}
-              {' • '}
-              {lockSettings.biometricEnabled && biometricAvailable
-                ? 'Biometria ativada'
-                : biometricAvailable
-                  ? 'Biometria disponível'
-                  : 'Desbloqueio por PIN'}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          {lockSettings.hasPin && (
-            <button
-              type="button"
-              onClick={lockNow}
-              className="min-h-[42px] rounded-full bg-surface-container px-3.5 py-2 text-xs font-semibold text-on-surface hover:bg-surface-container-high"
-            >
-              Bloquear
-            </button>
-          )}
-          <Link
-            to="/configuracoes"
-            className="inline-flex min-h-[42px] items-center rounded-full bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
+          <button
+            type="button"
+            onClick={() => startEditing(activeProfile)}
+            aria-label="Editar perfil ativo"
+            className="flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center rounded-full bg-surface-container text-on-surface-variant transition-colors hover:bg-surface-container-high hover:text-on-surface"
           >
-            Gerenciar
-          </Link>
-        </div>
+            <Edit3 className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </section>
 
       {/* Seletor, criação, edição e exclusão de perfis */}
@@ -593,33 +559,53 @@ export function PerfilPage() {
             </p>
             {OPTIONAL_MODULES.map((mod) => {
               const enabled = isModuleOn(mod.key);
+              const suggested = isModuleSuggested(mod.key);
               return (
                 <div
                   key={mod.key}
                   className="flex items-center justify-between gap-3 rounded-xl bg-surface-container p-3"
                 >
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-on-surface">
-                      {mod.label}
-                    </p>
-                    <p className="text-[11px] text-on-surface-variant">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-xs font-semibold text-on-surface">
+                        {mod.label}
+                      </p>
+                      {suggested && (
+                        <span className="rounded-full bg-tint-sage px-2 py-0.5 text-[10px] font-semibold text-primary">
+                          Sugerido
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-on-surface-variant">
                       {mod.description}
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={enabled}
-                    onClick={() => void setModuleEnabled(mod.key, !enabled)}
-                    className={`min-h-[44px] shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                      enabled
-                        ? 'bg-primary text-primary-foreground'
-                        : 'bg-surface-container-lowest text-on-surface-variant'
-                    }`}
-                  >
-                    {enabled ? 'Ativado' : 'Inativo'}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {enabled && (
+                      <Link
+                        to={mod.to}
+                        aria-label={`Abrir ${mod.label}`}
+                        className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-tint-sage px-3 py-1.5 text-xs font-semibold text-primary hover:bg-tint-sage/80"
+                      >
+                        <span>Abrir</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={enabled}
+                      onClick={() => void setModuleEnabled(mod.key, !enabled)}
+                      className={`min-h-[40px] shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                        enabled
+                          ? 'bg-primary text-primary-foreground'
+                          : 'bg-surface-container-lowest text-on-surface-variant'
+                      }`}
+                    >
+                      {enabled ? 'Ativado' : 'Inativo'}
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -627,41 +613,8 @@ export function PerfilPage() {
         )}
       </section>
 
-      {/* Preferência de tema */}
-      <section
-        aria-label="Aparência"
-        className="ms-glass-card flex items-center justify-between gap-3 rounded-2xl p-4"
-      >
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-tint-lavender text-secondary">
-            {isDark ? (
-              <Moon className="h-5 w-5" aria-hidden="true" />
-            ) : (
-              <Sun className="h-5 w-5" aria-hidden="true" />
-            )}
-          </div>
-          <div>
-            <p className="text-sm font-semibold text-on-surface">
-              Tema da interface
-            </p>
-            <p className="text-xs text-on-surface-variant">
-              Atual: {isDark ? 'Escuro' : 'Claro'}
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label="Alternar tema claro ou escuro"
-          className="min-h-[48px] rounded-full bg-surface-container px-4 py-2 text-xs font-semibold text-on-surface transition-colors hover:bg-surface-container-high"
-        >
-          Alternar tema
-        </button>
-      </section>
-
-      {/* Cadastros e Configurações */}
-      <section aria-label="Configurações e dados" className="space-y-2.5">
+      {/* Profissionais e locais */}
+      <section aria-label="Profissionais e locais">
         <Link
           to="/cadastros"
           className="ms-glass-card flex min-h-[48px] items-center justify-between gap-3 rounded-2xl p-4 transition-colors hover:bg-surface-container-lowest/90"
@@ -681,31 +634,7 @@ export function PerfilPage() {
             </div>
           </div>
         </Link>
-
-        <Link
-          to="/configuracoes"
-          className="ms-glass-card flex min-h-[48px] items-center justify-between gap-3 rounded-2xl p-4 transition-colors hover:bg-surface-container-lowest/90"
-        >
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-tint-slate text-tertiary">
-              <Settings className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-on-surface">
-                Configurações, lembretes e backup
-              </p>
-              <p className="text-xs text-on-surface-variant">
-                PIN, biometria, notificações, backup AES-GCM e resumo para
-                consulta
-              </p>
-            </div>
-          </div>
-        </Link>
       </section>
-
-      <p className="px-1 text-center text-[11px] leading-relaxed text-on-surface-variant">
-        Seus dados permanecem localmente no dispositivo.
-      </p>
 
       <Modal
         open={Boolean(deleteTarget)}

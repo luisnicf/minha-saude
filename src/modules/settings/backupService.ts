@@ -44,9 +44,16 @@ const CLINICAL_TABLES = [
   'clinical_notes',
 ] as const;
 
+const PHASE2_TABLES = [
+  'vaccines',
+  'health_plans',
+  'menstrual_cycles',
+  'specialized_records',
+] as const;
+
 const SYSTEM_TABLES = ['notification_preferences', 'app_settings'] as const;
 
-const CURRENT_BACKUP_SCHEMA_VERSION = 4;
+export const CURRENT_BACKUP_SCHEMA_VERSION = 5;
 
 const BACKUP_TABLES_V3 = [
   ...PROFILE_TABLES,
@@ -57,6 +64,14 @@ const BACKUP_TABLES_V3 = [
 
 const BACKUP_TABLES_V4 = BACKUP_TABLES_V3;
 
+const BACKUP_TABLES_V5 = [
+  ...PROFILE_TABLES,
+  ...DOMAIN_TABLES,
+  ...CLINICAL_TABLES,
+  ...PHASE2_TABLES,
+  ...SYSTEM_TABLES,
+] as const;
+
 const BACKUP_TABLES_V2 = [
   ...PROFILE_TABLES,
   ...DOMAIN_TABLES,
@@ -65,7 +80,7 @@ const BACKUP_TABLES_V2 = [
 
 const BACKUP_TABLES_V1 = [...DOMAIN_TABLES, ...SYSTEM_TABLES] as const;
 
-type TableNameV3 = (typeof BACKUP_TABLES_V3)[number];
+type TableNameV5 = (typeof BACKUP_TABLES_V5)[number];
 
 const SECURITY_KEY_SET = new Set<string>(SECURITY_SETTING_KEYS);
 
@@ -89,6 +104,10 @@ const SOFT_DELETABLE_TABLES = new Set<string>([
   'clinical_allergies',
   'family_history_entries',
   'clinical_notes',
+  'vaccines',
+  'health_plans',
+  'menstrual_cycles',
+  'specialized_records',
 ]);
 
 const INTERNAL_EPHEMERAL_SETTINGS = new Set<string>([
@@ -124,7 +143,7 @@ export interface ImportBackupOptions {
 interface ValidatedBackupData {
   schemaVersion: number;
   exportedAt: string | null;
-  normalizedTables: Record<TableNameV3, Record<string, unknown>[]>;
+  normalizedTables: Record<TableNameV5, Record<string, unknown>[]>;
   validBlobs: Record<string, AttachmentBlobBackup>;
   attachmentMeta: Map<string, string>;
   backupHasPin: boolean;
@@ -217,7 +236,11 @@ async function validateAndNormalizeBackup(
   const version = parsed.schemaVersion;
   if (
     parsed.app !== 'Minha Saude' ||
-    (version !== 1 && version !== 2 && version !== 3 && version !== 4) ||
+    (version !== 1 &&
+      version !== 2 &&
+      version !== 3 &&
+      version !== 4 &&
+      version !== 5) ||
     !parsed.tables ||
     typeof parsed.tables !== 'object' ||
     Array.isArray(parsed.tables)
@@ -226,19 +249,21 @@ async function validateAndNormalizeBackup(
   }
 
   const expectedTables =
-    version === 4
-      ? BACKUP_TABLES_V4
-      : version === 3
-        ? BACKUP_TABLES_V3
-        : version === 2
-          ? BACKUP_TABLES_V2
-          : BACKUP_TABLES_V1;
+    version === 5
+      ? BACKUP_TABLES_V5
+      : version === 4
+        ? BACKUP_TABLES_V4
+        : version === 3
+          ? BACKUP_TABLES_V3
+          : version === 2
+            ? BACKUP_TABLES_V2
+            : BACKUP_TABLES_V1;
   const normalizedTables = {} as Record<
-    TableNameV3,
+    TableNameV5,
     Record<string, unknown>[]
   >;
 
-  for (const table of BACKUP_TABLES_V3) {
+  for (const table of BACKUP_TABLES_V5) {
     normalizedTables[table] = [];
   }
 
@@ -355,7 +380,7 @@ async function validateAndNormalizeBackup(
             (String(p.id) !== DEFAULT_PROFILE_ID ||
               String(p.name ?? '').trim() !== 'Meu perfil')
         ) ||
-        [...DOMAIN_TABLES, ...CLINICAL_TABLES].some((t) =>
+        [...DOMAIN_TABLES, ...CLINICAL_TABLES, ...PHASE2_TABLES].some((t) =>
           normalizedTables[t].some((r) => !r.deleted_at)
         );
       if (
@@ -380,7 +405,11 @@ async function validateAndNormalizeBackup(
     activeProfileFallback?.id ?? DEFAULT_PROFILE_ID
   );
 
-  for (const domainTable of [...DOMAIN_TABLES, ...CLINICAL_TABLES]) {
+  for (const domainTable of [
+    ...DOMAIN_TABLES,
+    ...CLINICAL_TABLES,
+    ...PHASE2_TABLES,
+  ]) {
     normalizedTables[domainTable] = normalizedTables[domainTable].map(
       (row) => ({
         ...row,
@@ -429,7 +458,7 @@ async function validateAndNormalizeBackup(
   }
 
   // Valida nomes de colunas contra o esquema instalado
-  for (const table of BACKUP_TABLES_V3) {
+  for (const table of BACKUP_TABLES_V5) {
     const columns = await db.query<{ name: string }>(
       `PRAGMA table_info(${table});`
     );
@@ -447,12 +476,18 @@ async function validateAndNormalizeBackup(
 
   const attachmentMeta = new Map<string, string>();
   for (const row of normalizedTables.attachments) {
-    if (row.file_path) {
-      attachmentMeta.set(
-        String(row.file_path),
-        String(row.file_name ?? 'anexo')
+    const filePath =
+      typeof row.file_path === 'string' ? row.file_path.trim() : '';
+    const entityType =
+      typeof row.entity_type === 'string' ? row.entity_type.trim() : '';
+    const entityId =
+      typeof row.entity_id === 'string' ? row.entity_id.trim() : '';
+    if (!filePath || !entityType || !entityId) {
+      throw new Error(
+        'Backup inconsistente: existe um registro de anexo sem vínculo ou caminho válido.'
       );
     }
+    attachmentMeta.set(filePath, String(row.file_name ?? 'anexo'));
   }
   for (const storageKey of Object.keys(validBlobs)) {
     if (!attachmentMeta.has(storageKey)) {
@@ -465,7 +500,7 @@ async function validateAndNormalizeBackup(
   );
 
   let totalRecords = 0;
-  for (const table of BACKUP_TABLES_V3) {
+  for (const table of BACKUP_TABLES_V5) {
     totalRecords += normalizedTables[table].length;
   }
 
@@ -490,12 +525,12 @@ export const backupService = {
   },
 
   async exportAllData(options?: { password?: string }): Promise<string> {
-    const tables = {} as Record<TableNameV3, Record<string, unknown>[]>;
+    const tables = {} as Record<TableNameV5, Record<string, unknown>[]>;
 
     const trimmedPassword = options?.password?.trim();
     const isEncrypted = Boolean(trimmedPassword);
 
-    for (const table of BACKUP_TABLES_V3) {
+    for (const table of BACKUP_TABLES_V5) {
       const sql = SOFT_DELETABLE_TABLES.has(table)
         ? `SELECT * FROM ${table} WHERE deleted_at IS NULL;`
         : `SELECT * FROM ${table};`;
@@ -520,6 +555,7 @@ export const backupService = {
       'clinical_allergies',
       'family_history_entries',
       'clinical_notes',
+      ...PHASE2_TABLES,
     ] as const) {
       tables[scopedTable] = tables[scopedTable].filter((r) =>
         activeProfileIds.has(String(r.profile_id))
@@ -592,6 +628,28 @@ export const backupService = {
       exam_id: keepIfActive(r.exam_id, activeExamIds),
       journal_entry_id: keepIfActive(r.journal_entry_id, activeJournalIds),
     }));
+
+    // Validação defensiva de anexos: evita exportar referências órfãs para
+    // entidades conhecidas que tenham sido removidas, preservando tipos opcionais/futuros.
+    const activeEntityIdsByType: Record<string, Set<string>> = {
+      exam: activeExamIds,
+      clinical_condition: activeConditionIds,
+      medical_history: new Set(
+        tables.medical_history_events.map((r) => String(r.id))
+      ),
+      clinical_note: new Set(tables.clinical_notes.map((r) => String(r.id))),
+      vaccine: new Set(tables.vaccines.map((r) => String(r.id))),
+      health_plan: new Set(tables.health_plans.map((r) => String(r.id))),
+    };
+    tables.attachments = tables.attachments.filter((att) => {
+      const entityType = String(att.entity_type ?? '');
+      const entityId = String(att.entity_id ?? '');
+      const filePath = String(att.file_path ?? '');
+      if (!entityType || !entityId || !filePath) return false;
+      const knownSet = activeEntityIdsByType[entityType];
+      if (!knownSet) return true;
+      return knownSet.has(entityId);
+    });
 
     // Remove configurações internas efêmeras e nunca vaza hash/salt/estado de bloqueio
     // do PIN em backups não criptografados
@@ -676,7 +734,7 @@ export const backupService = {
       ? normalizedTables.app_settings
       : [...backupNonSecuritySettings, ...currentSecurityRows];
 
-    const tablesToWrite: Record<TableNameV3, Record<string, unknown>[]> = {
+    const tablesToWrite: Record<TableNameV5, Record<string, unknown>[]> = {
       ...normalizedTables,
       app_settings: finalAppSettings,
     };
@@ -746,11 +804,11 @@ export const backupService = {
         // (ex.: appointments.parent_appointment_id) sem desativar integridade.
         await tx.exec('PRAGMA defer_foreign_keys = ON;');
 
-        for (const table of [...BACKUP_TABLES_V3].reverse()) {
+        for (const table of [...BACKUP_TABLES_V5].reverse()) {
           await tx.run(`DELETE FROM ${table};`);
         }
 
-        for (const table of BACKUP_TABLES_V3) {
+        for (const table of BACKUP_TABLES_V5) {
           for (const row of tablesToWrite[table]) {
             const columns = Object.keys(row);
             const placeholders = columns.map(() => '?').join(', ');
@@ -806,7 +864,7 @@ export const backupService = {
       );
     }
     if (!isValidSixDigitPin(newPin)) {
-      throw new Error('O novo PIN deve conter exatamente 6 dígitos numéricos.');
+      throw new Error('A nova senha deve conter exatamente 6 dígitos numéricos.');
     }
 
     const validated = await validateAndNormalizeBackup(plainBackupJson);
@@ -818,7 +876,7 @@ export const backupService = {
       (row) => !SECURITY_KEY_SET.has(String(row.key ?? ''))
     );
 
-    const tablesToWrite: Record<TableNameV3, Record<string, unknown>[]> = {
+    const tablesToWrite: Record<TableNameV5, Record<string, unknown>[]> = {
       ...normalizedTables,
       app_settings: [...backupNonSecuritySettings, ...newSecurityRows],
     };
@@ -885,11 +943,11 @@ export const backupService = {
       await db.transaction(async (tx) => {
         await tx.exec('PRAGMA defer_foreign_keys = ON;');
 
-        for (const table of [...BACKUP_TABLES_V3].reverse()) {
+        for (const table of [...BACKUP_TABLES_V5].reverse()) {
           await tx.run(`DELETE FROM ${table};`);
         }
 
-        for (const table of BACKUP_TABLES_V3) {
+        for (const table of BACKUP_TABLES_V5) {
           for (const row of tablesToWrite[table]) {
             const columns = Object.keys(row);
             const placeholders = columns.map(() => '?').join(', ');
@@ -935,7 +993,7 @@ export const backupService = {
       'SELECT file_path FROM attachments;'
     );
 
-    const reverseOrder = [...BACKUP_TABLES_V3].reverse();
+    const reverseOrder = [...BACKUP_TABLES_V5].reverse();
     await db.transaction(async (tx) => {
       for (const table of reverseOrder) {
         await tx.run(`DELETE FROM ${table};`);

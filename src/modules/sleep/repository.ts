@@ -1,6 +1,7 @@
 import { db } from '../../core/database/connection';
 import { generateId, nowIso } from '../../shared/utils/id';
 import { profilesRepository } from '../profile/repository';
+import { assertRecordOwnedByProfile } from '../../shared/utils/profileScope';
 import type { SleepEntry } from './types';
 
 function mapRow(row: SleepEntry): SleepEntry {
@@ -39,10 +40,11 @@ export const sleepRepository = {
     return rows.map(mapRow);
   },
 
-  async getById(id: string): Promise<SleepEntry | null> {
+  async getById(id: string, profileId?: string): Promise<SleepEntry | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<SleepEntry>(
-      'SELECT * FROM sleep_entries WHERE id = ? AND deleted_at IS NULL;',
-      [id]
+      'SELECT * FROM sleep_entries WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [id, activeProfileId]
     );
     return rows[0] ? mapRow(rows[0]) : null;
   },
@@ -115,8 +117,11 @@ export const sleepRepository = {
       awakenings_count: number;
       wake_feeling?: string;
       notes?: string;
-    }
+    },
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('sleep_entries', id, activeProfileId);
     await db.run(
       `UPDATE sleep_entries SET
         sleep_start = ?,
@@ -127,7 +132,7 @@ export const sleepRepository = {
         wake_feeling = ?,
         notes = ?,
         updated_at = ?
-      WHERE id = ?;`,
+      WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
         data.sleep_start,
         data.sleep_end,
@@ -138,15 +143,18 @@ export const sleepRepository = {
         data.notes?.trim() || null,
         nowIso(),
         id,
+        activeProfileId,
       ]
     );
   },
 
-  async delete(id: string): Promise<void> {
+  async delete(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('sleep_entries', id, activeProfileId);
     const now = nowIso();
     await db.run(
-      'UPDATE sleep_entries SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE sleep_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [now, now, id, activeProfileId]
     );
   },
 };

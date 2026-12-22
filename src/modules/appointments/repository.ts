@@ -2,6 +2,10 @@ import { db } from '../../core/database/connection';
 import { notificationService } from '../../core/notifications/notificationService';
 import { generateId, nowIso } from '../../shared/utils/id';
 import { profilesRepository } from '../profile/repository';
+import {
+  assertOptionalRecordOwnedByProfile,
+  assertRecordOwnedByProfile,
+} from '../../shared/utils/profileScope';
 import type {
   Appointment,
   AppointmentStatus,
@@ -70,12 +74,15 @@ export const appointmentsRepository = {
       specialty?: string;
       phone?: string;
       notes?: string;
-    }
+    },
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('doctors', id, activeProfileId);
     await db.run(
       `UPDATE doctors
        SET name = ?, specialty = ?, phone = ?, notes = ?, updated_at = ?
-       WHERE id = ? AND deleted_at IS NULL;`,
+       WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
         data.name.trim(),
         data.specialty?.trim() || null,
@@ -83,15 +90,18 @@ export const appointmentsRepository = {
         data.notes?.trim() || null,
         nowIso(),
         id,
+        activeProfileId,
       ]
     );
   },
 
-  async deleteDoctor(id: string): Promise<void> {
+  async deleteDoctor(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('doctors', id, activeProfileId);
     const now = nowIso();
     await db.run(
-      'UPDATE doctors SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE doctors SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [now, now, id, activeProfileId]
     );
   },
 
@@ -149,12 +159,15 @@ export const appointmentsRepository = {
       type: LocationType;
       address?: string;
       phone?: string;
-    }
+    },
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('locations', id, activeProfileId);
     await db.run(
       `UPDATE locations
        SET name = ?, type = ?, address = ?, phone = ?, updated_at = ?
-       WHERE id = ? AND deleted_at IS NULL;`,
+       WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
         data.name.trim(),
         data.type,
@@ -162,15 +175,18 @@ export const appointmentsRepository = {
         data.phone?.trim() || null,
         nowIso(),
         id,
+        activeProfileId,
       ]
     );
   },
 
-  async deleteLocation(id: string): Promise<void> {
+  async deleteLocation(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('locations', id, activeProfileId);
     const now = nowIso();
     await db.run(
-      'UPDATE locations SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE locations SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [now, now, id, activeProfileId]
     );
   },
 
@@ -200,7 +216,8 @@ export const appointmentsRepository = {
     );
   },
 
-  async getAppointmentById(id: string): Promise<AppointmentWithDetails | null> {
+  async getAppointmentById(id: string, profileId?: string): Promise<AppointmentWithDetails | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<AppointmentWithDetails>(
       `SELECT
         a.*,
@@ -214,8 +231,8 @@ export const appointmentsRepository = {
       LEFT JOIN doctors d ON a.doctor_id = d.id
       LEFT JOIN locations l ON a.location_id = l.id
       LEFT JOIN appointments p ON a.parent_appointment_id = p.id
-      WHERE a.id = ? AND a.deleted_at IS NULL;`,
-      [id]
+      WHERE a.id = ? AND a.profile_id = ? AND a.deleted_at IS NULL;`,
+      [id, activeProfileId]
     );
     return rows[0] ?? null;
   },
@@ -261,6 +278,9 @@ export const appointmentsRepository = {
   }): Promise<Appointment> {
     const now = nowIso();
     const activeProfileId = await resolveProfileId(data.profile_id);
+    await assertOptionalRecordOwnedByProfile('doctors', data.doctor_id, activeProfileId);
+    await assertOptionalRecordOwnedByProfile('locations', data.location_id, activeProfileId);
+    await assertOptionalRecordOwnedByProfile('appointments', data.parent_appointment_id, activeProfileId);
     const appointment: Appointment = {
       id: generateId(),
       title: data.title.trim(),
@@ -328,8 +348,14 @@ export const appointmentsRepository = {
       status: AppointmentStatus;
       parent_appointment_id?: string | null;
       reminder_minutes?: number | null;
-    }
+    },
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('appointments', id, activeProfileId);
+    await assertOptionalRecordOwnedByProfile('doctors', data.doctor_id, activeProfileId);
+    await assertOptionalRecordOwnedByProfile('locations', data.location_id, activeProfileId);
+    await assertOptionalRecordOwnedByProfile('appointments', data.parent_appointment_id, activeProfileId);
     await db.run(
       `UPDATE appointments SET
         title = ?,
@@ -343,7 +369,7 @@ export const appointmentsRepository = {
         parent_appointment_id = ?,
         reminder_minutes = ?,
         updated_at = ?
-      WHERE id = ?;`,
+      WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
         data.title.trim(),
         data.doctor_id || null,
@@ -357,10 +383,11 @@ export const appointmentsRepository = {
         data.reminder_minutes ?? null,
         nowIso(),
         id,
+        activeProfileId,
       ]
     );
 
-    const detailed = await this.getAppointmentById(id);
+    const detailed = await this.getAppointmentById(id, activeProfileId);
     if (detailed) {
       await notificationService.scheduleAppointmentReminder({
         id: detailed.id,
@@ -375,14 +402,16 @@ export const appointmentsRepository = {
     }
   },
 
-  async updateStatus(id: string, status: AppointmentStatus): Promise<void> {
+  async updateStatus(id: string, status: AppointmentStatus, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('appointments', id, activeProfileId);
     await db.run(
-      'UPDATE appointments SET status = ?, updated_at = ? WHERE id = ?;',
-      [status, nowIso(), id]
+      'UPDATE appointments SET status = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [status, nowIso(), id, activeProfileId]
     );
 
     if (status === 'agendada') {
-      const detailed = await this.getAppointmentById(id);
+      const detailed = await this.getAppointmentById(id, activeProfileId);
       if (detailed) {
         await notificationService.scheduleAppointmentReminder({
           id: detailed.id,
@@ -398,16 +427,18 @@ export const appointmentsRepository = {
     }
   },
 
-  async deleteAppointment(id: string): Promise<void> {
+  async deleteAppointment(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('appointments', id, activeProfileId);
     const now = nowIso();
     await db.run(
-      'UPDATE appointments SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE appointments SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [now, now, id, activeProfileId]
     );
     await notificationService.cancelAppointmentReminder(id);
   },
 
-  async softDeleteAppointment(id: string): Promise<void> {
-    await this.deleteAppointment(id);
+  async softDeleteAppointment(id: string, profileId?: string): Promise<void> {
+    await this.deleteAppointment(id, profileId);
   },
 };

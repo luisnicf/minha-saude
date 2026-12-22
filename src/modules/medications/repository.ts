@@ -3,6 +3,10 @@ import { notificationService } from '../../core/notifications/notificationServic
 import { generateId, nowIso } from '../../shared/utils/id';
 import { profilesRepository } from '../profile/repository';
 import {
+  assertOptionalRecordOwnedByProfile,
+  assertRecordOwnedByProfile,
+} from '../../shared/utils/profileScope';
+import {
   isSosFrequency,
   type Medication,
   type MedicationLog,
@@ -87,15 +91,16 @@ export const medicationsRepository = {
     return rows.map(mapMedication);
   },
 
-  async getById(id: string): Promise<Medication | null> {
+  async getById(id: string, profileId?: string): Promise<Medication | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<RawMedicationRow>(
       `SELECT
         m.*,
         d.name AS doctor_name
       FROM medications m
       LEFT JOIN doctors d ON m.doctor_id = d.id AND d.deleted_at IS NULL
-      WHERE m.id = ? AND m.deleted_at IS NULL;`,
-      [id]
+      WHERE m.id = ? AND m.profile_id = ? AND m.deleted_at IS NULL;`,
+      [id, activeProfileId]
     );
     return rows[0] ? mapMedication(rows[0]) : null;
   },
@@ -117,6 +122,7 @@ export const medicationsRepository = {
     const now = nowIso();
     const id = generateId();
     const activeProfileId = await resolveProfileId(data.profile_id);
+    await assertOptionalRecordOwnedByProfile('doctors', data.doctor_id, activeProfileId);
     const cleanSchedules = isSosFrequency(data.frequency)
       ? []
       : [...new Set(data.schedules.filter(Boolean))].sort();
@@ -191,8 +197,12 @@ export const medicationsRepository = {
       doctor_id?: string | null;
       is_active: boolean;
       notes?: string;
-    }
+    },
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('medications', id, activeProfileId);
+    await assertOptionalRecordOwnedByProfile('doctors', data.doctor_id, activeProfileId);
     const cleanSchedules = isSosFrequency(data.frequency)
       ? []
       : [...new Set(data.schedules.filter(Boolean))].sort();
@@ -212,7 +222,7 @@ export const medicationsRepository = {
         is_active = ?,
         notes = ?,
         updated_at = ?
-      WHERE id = ?;`,
+      WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
         data.name.trim(),
         data.presentation?.trim() || null,
@@ -227,6 +237,7 @@ export const medicationsRepository = {
         data.notes?.trim() || null,
         nowIso(),
         id,
+        activeProfileId,
       ]
     );
 
@@ -242,12 +253,14 @@ export const medicationsRepository = {
     });
   },
 
-  async toggleActive(id: string, isActive: boolean): Promise<void> {
+  async toggleActive(id: string, isActive: boolean, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('medications', id, activeProfileId);
     await db.run(
-      'UPDATE medications SET is_active = ?, updated_at = ? WHERE id = ?;',
-      [isActive ? 1 : 0, nowIso(), id]
+      'UPDATE medications SET is_active = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [isActive ? 1 : 0, nowIso(), id, activeProfileId]
     );
-    const med = await this.getById(id);
+    const med = await this.getById(id, activeProfileId);
     if (med) {
       await notificationService.scheduleMedicationReminders({
         id: med.id,
@@ -262,11 +275,13 @@ export const medicationsRepository = {
     }
   },
 
-  async delete(id: string): Promise<void> {
+  async delete(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('medications', id, activeProfileId);
     const now = nowIso();
     await db.run(
-      'UPDATE medications SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE medications SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [now, now, id, activeProfileId]
     );
     await notificationService.cancelMedicationReminders(id);
   },
@@ -324,6 +339,7 @@ export const medicationsRepository = {
   }): Promise<void> {
     const now = nowIso();
     const activeProfileId = await resolveProfileId(data.profile_id);
+    await assertRecordOwnedByProfile('medications', data.medication.id, activeProfileId);
     const existing = await db.query<MedicationLog>(
       `SELECT * FROM medication_logs
        WHERE medication_id = ? AND scheduled_for = ? AND profile_id = ? AND deleted_at IS NULL
@@ -338,13 +354,14 @@ export const medicationsRepository = {
           taken_at = ?,
           notes = ?,
           updated_at = ?
-        WHERE id = ?;`,
+        WHERE id = ? AND profile_id = ?;`,
         [
           data.status,
           data.status === 'tomado' ? now : null,
           data.notes?.trim() || null,
           now,
           existing[0].id,
+          activeProfileId,
         ]
       );
     } else {
@@ -386,6 +403,7 @@ export const medicationsRepository = {
   }): Promise<void> {
     const now = nowIso();
     const activeProfileId = await resolveProfileId(data.profile_id);
+    await assertRecordOwnedByProfile('medications', data.medication.id, activeProfileId);
     const trimmedNotes = data.notes?.trim();
     const formattedNotes = trimmedNotes
       ? `[SOS] ${trimmedNotes}`

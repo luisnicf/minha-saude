@@ -2,7 +2,14 @@ import type { AppointmentWithDetails, Doctor, Location } from '../appointments/t
 import type { ExamAttachment, ExamWithDetails } from '../exams/types';
 import type { JournalEntry } from '../journal/types';
 import type { Medication } from '../medications/types';
-import type { WeightEntry } from '../physical/types';
+import type {
+  BloodPressureEntry,
+  HeartRateEntry,
+  WeightEntry,
+} from '../physical/types';
+import type { HealthPlanRecord, VaccineRecord } from './documentsRepository';
+import type { MenstrualCycleRecord } from '../specialized/menstrualRepository';
+import type { SpecializedRecord } from '../specialized/specializedRepository';
 
 export type BiologicalSex =
   | 'feminino'
@@ -191,7 +198,9 @@ export type ClinicalSectionKey =
   | 'familiar'
   | 'medicamentos'
   | 'profissionais'
-  | 'observacoes';
+  | 'observacoes'
+  | 'vacinas'
+  | 'plano-saude';
 
 export interface ClinicalRecordBundle {
   profileId: string;
@@ -199,6 +208,8 @@ export interface ClinicalRecordBundle {
   relationshipLabel?: string | null;
   identification: ClinicalProfile | null;
   latestWeight: WeightEntry | null;
+  latestBloodPressure?: BloodPressureEntry | null;
+  latestHeartRate?: HeartRateEntry | null;
   conditions: ClinicalCondition[];
   medicalHistory: MedicalHistoryEvent[];
   allergies: ClinicalAllergy[];
@@ -210,6 +221,11 @@ export interface ClinicalRecordBundle {
   exams: ExamWithDetails[];
   journalEntries: JournalEntry[];
   clinicalNotes: ClinicalNote[];
+  vaccines?: VaccineRecord[];
+  healthPlans?: HealthPlanRecord[];
+  menstrualCycles?: MenstrualCycleRecord[];
+  specializedRecords?: SpecializedRecord[];
+  enabledModuleKeys?: string[];
   lastUpdatedAt: string | null;
 }
 

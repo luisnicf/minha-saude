@@ -8,13 +8,17 @@ import {
   Calendar,
   FileText,
   Filter,
+  Heart,
+  Layers,
   Moon,
   Pill,
   Smile,
+  Syringe,
 } from 'lucide-react';
 import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
 import { useProfile } from '../profile/ProfileProvider';
 import { appointmentsRepository } from '../appointments/repository';
+import { documentsRepository } from '../clinical/documentsRepository';
 import { moodRepository } from '../mood/repository';
 import { getMoodMeta } from '../mood/types';
 import { sleepRepository } from '../sleep/repository';
@@ -23,6 +27,11 @@ import { medicationsRepository } from '../medications/repository';
 import { journalRepository } from '../journal/repository';
 import { physicalRepository } from '../physical/repository';
 import { examsRepository } from '../exams/repository';
+import {
+  FLOW_INTENSITY_LABELS,
+  menstrualRepository,
+} from '../specialized/menstrualRepository';
+import { specializedRepository } from '../specialized/specializedRepository';
 
 type TimelineCategory =
   | 'all'
@@ -32,7 +41,10 @@ type TimelineCategory =
   | 'mood'
   | 'sleep'
   | 'journal'
-  | 'physical';
+  | 'physical'
+  | 'vaccines'
+  | 'menstrual'
+  | 'specialized';
 
 interface TimelineItem {
   id: string;
@@ -49,11 +61,21 @@ const CATEGORY_FILTERS: { id: TimelineCategory; label: string }[] = [
   { id: 'appointments', label: 'Consultas' },
   { id: 'medications', label: 'Medicamentos' },
   { id: 'exams', label: 'Exames' },
+  { id: 'vaccines', label: 'Vacinação' },
   { id: 'mood', label: 'Humor' },
   { id: 'sleep', label: 'Sono' },
   { id: 'journal', label: 'Diário' },
   { id: 'physical', label: 'Saúde física' },
+  { id: 'menstrual', label: 'Ciclo menstrual' },
+  { id: 'specialized', label: 'Especializados' },
 ];
+
+const SPECIALIZED_MODULE_NAMES: Record<string, string> = {
+  saude_mulher: 'Saúde da Mulher',
+  saude_homem: 'Saúde do Homem',
+  saude_infantil: 'Saúde da Criança',
+  saude_idoso: 'Saúde do Idoso',
+};
 
 function renderCategoryBadge(category: Exclude<TimelineCategory, 'all'>) {
   switch (category) {
@@ -63,6 +85,8 @@ function renderCategoryBadge(category: Exclude<TimelineCategory, 'all'>) {
       return { icon: Pill, cls: 'bg-tint-sage text-primary' };
     case 'exams':
       return { icon: FileText, cls: 'bg-tint-slate text-tertiary' };
+    case 'vaccines':
+      return { icon: Syringe, cls: 'bg-tint-sage text-primary' };
     case 'mood':
       return { icon: Smile, cls: 'bg-tint-lavender text-secondary' };
     case 'sleep':
@@ -71,6 +95,10 @@ function renderCategoryBadge(category: Exclude<TimelineCategory, 'all'>) {
       return { icon: BookOpen, cls: 'bg-tint-slate text-tertiary' };
     case 'physical':
       return { icon: Activity, cls: 'bg-tint-coral text-coral' };
+    case 'menstrual':
+      return { icon: Heart, cls: 'bg-tint-coral text-coral' };
+    case 'specialized':
+      return { icon: Layers, cls: 'bg-tint-lavender text-secondary' };
   }
 }
 
@@ -97,6 +125,9 @@ export function TimelinePage() {
         weights,
         bloodPressures,
         heartRates,
+        vaccines,
+        menstrualCycles,
+        specializedRecords,
       ] = await Promise.all([
         appointmentsRepository.listAppointments(activeProfileId),
         medicationsRepository.listLogs(500, activeProfileId),
@@ -107,6 +138,9 @@ export function TimelinePage() {
         physicalRepository.listWeights(activeProfileId),
         physicalRepository.listBloodPressures(activeProfileId),
         physicalRepository.listHeartRates(activeProfileId),
+        documentsRepository.listVaccines(activeProfileId),
+        menstrualRepository.listCycles(activeProfileId),
+        specializedRepository.listAllRecordsForProfile(activeProfileId),
       ]);
 
       const combined: TimelineItem[] = [];
@@ -222,6 +256,75 @@ export function TimelinePage() {
           subtitle: hr.notes || 'Frequência registrada',
           timestamp: hr.recorded_at,
           editTo: `/saude-fisica/${hr.id}/editar?tipo=frequencia`,
+        });
+      }
+
+      for (const vac of vaccines) {
+        const doseText =
+          vac.dose_number && vac.total_doses
+            ? `Dose ${vac.dose_number} de ${vac.total_doses}`
+            : vac.dose_number
+              ? `Dose ${vac.dose_number}`
+              : null;
+        combined.push({
+          id: `vac-${vac.id}`,
+          category: 'vaccines',
+          categoryLabel: 'Vacinação',
+          title: vac.name,
+          subtitle:
+            [doseText, vac.manufacturer, vac.location_name]
+              .filter(Boolean)
+              .join(' • ') || 'Aplicação registrada',
+          timestamp: vac.applied_at,
+          editTo: '/ficha-clinica?secao=vacinas',
+        });
+      }
+
+      // Apenas ciclos efetivamente registrados (nunca previsões)
+      for (const cycle of menstrualCycles) {
+        combined.push({
+          id: `cycle-${cycle.id}`,
+          category: 'menstrual',
+          categoryLabel: 'Ciclo menstrual',
+          title: 'Registro menstrual',
+          subtitle:
+            [
+              cycle.flow_intensity
+                ? `Fluxo ${FLOW_INTENSITY_LABELS[cycle.flow_intensity].toLowerCase()}`
+                : null,
+              cycle.end_date
+                ? `Até ${format(parseISO(cycle.end_date), 'dd/MM/yyyy')}`
+                : null,
+              cycle.notes,
+            ]
+              .filter(Boolean)
+              .join(' • ') || 'Início registrado',
+          timestamp: cycle.start_date,
+          editTo: '/minha-saude/saude-mulher',
+        });
+      }
+
+      for (const rec of specializedRecords) {
+        const moduleLabel =
+          SPECIALIZED_MODULE_NAMES[rec.module_key] ?? 'Módulo especializado';
+        const moduleRoute =
+          rec.module_key === 'saude_homem'
+            ? '/minha-saude/saude-homem'
+            : rec.module_key === 'saude_infantil'
+              ? '/minha-saude/saude-infantil'
+              : rec.module_key === 'saude_idoso'
+                ? '/minha-saude/saude-idoso'
+                : '/minha-saude/saude-mulher';
+        combined.push({
+          id: `spec-${rec.id}`,
+          category: 'specialized',
+          categoryLabel: moduleLabel,
+          title: rec.title,
+          subtitle:
+            [rec.value_primary, rec.notes].filter(Boolean).join(' • ') ||
+            rec.record_type,
+          timestamp: rec.recorded_at,
+          editTo: moduleRoute,
         });
       }
 
@@ -374,7 +477,7 @@ export function TimelinePage() {
           </p>
         </section>
       ) : (
-        <ul className="space-y-2.5">
+        <ul className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
           {filteredItems.map((item) => {
             const meta = renderCategoryBadge(item.category);
             const IconComp = meta.icon;

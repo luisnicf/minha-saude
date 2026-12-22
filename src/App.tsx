@@ -17,6 +17,7 @@ import {
 } from './core/pwa/routerConfig';
 import { rescheduleAllNotifications } from './core/notifications/notificationSync';
 import { AppLockProvider, useAppLock } from './core/security/appLockProvider';
+import { resolveSecurityGate } from './core/security/securityGate';
 import { flushPendingAttachmentDeletions } from './core/storage/attachmentCleanupQueue';
 import { nativeFileService } from './core/storage/nativeFileService';
 import { AppShell } from './shared/components/AppShell';
@@ -156,9 +157,52 @@ function AppLockGate({
   routerBase: string | undefined;
   useHashRouter: boolean;
 }) {
-  const { initializing, isLocked, settings } = useAppLock();
+  const {
+    initializing,
+    isLocked,
+    settings,
+    securityLoadError,
+    retrySecurityLoad,
+    loading,
+  } = useAppLock();
 
-  if (initializing) {
+  // Portão fail-closed: nenhum conteúdo clínico é montado antes da confirmação
+  // válida do estado de segurança e da autenticação.
+  const gate = resolveSecurityGate({
+    initializing,
+    loadError: securityLoadError !== null,
+    isLocked,
+    hasPin: settings.hasPin,
+  });
+
+  if (gate === 'error') {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background p-6 text-on-background">
+        <div
+          role="alert"
+          className="w-full max-w-sm space-y-3 rounded-xl bg-surface-container-low px-5 py-5 text-center shadow-soft"
+        >
+          <p className="text-sm font-semibold text-on-surface">
+            Não foi possível verificar a segurança do aplicativo.
+          </p>
+          <p className="text-xs text-on-surface-variant">
+            Por proteção, seus dados permanecem bloqueados. Seus registros não
+            foram alterados. Tente novamente.
+          </p>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void retrySecurityLoad()}
+            className="min-h-[44px] w-full rounded-xl bg-primary px-4 text-sm font-semibold text-on-primary disabled:opacity-60"
+          >
+            {loading ? 'Verificando...' : 'Tentar novamente'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (gate === 'initializing') {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background p-6 text-on-background">
         <div className="rounded-xl bg-surface-container-low px-5 py-4 text-sm font-medium text-on-surface-variant shadow-soft">
@@ -168,7 +212,7 @@ function AppLockGate({
     );
   }
 
-  if (isLocked && settings.hasPin) {
+  if (gate === 'locked') {
     return <AppLockOverlay />;
   }
 
@@ -178,6 +222,14 @@ function AppLockGate({
             <Route path="/" element={<AppShell />}>
               <Route index element={<DashboardPage />} />
               <Route path="minha-saude" element={<MinhaSaudePage />} />
+              <Route
+                path="minha-saude/saude-mulher"
+                element={<SpecializedModuleView moduleSlug="saude-mulher" />}
+              />
+              <Route
+                path="minha-saude/saude-homem"
+                element={<SpecializedModuleView moduleSlug="saude-homem" />}
+              />
               <Route
                 path="minha-saude/saude-infantil"
                 element={<SpecializedModuleView moduleSlug="saude-infantil" />}

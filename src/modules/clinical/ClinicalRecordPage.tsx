@@ -1,27 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Building2,
   ClipboardList,
+  CreditCard,
   FileDown,
-  HeartPulse,
   LayoutDashboard,
   NotebookPen,
   Pill,
   RefreshCw,
   Stethoscope,
-  UserCircle2,
-  UserRound,
+  Syringe,
   Users,
 } from 'lucide-react';
-import { PatientAvatar } from '../../shared/components/PatientAvatar';
 import { useCurrentTimestamp } from '../../shared/hooks/useCurrentTimestamp';
 import { physicalRepository } from '../physical/repository';
 import { useProfile } from '../profile/ProfileProvider';
-import { PROFILE_ACCENT_STYLES } from '../profile/types';
 import {
-  getActiveClinicalConditions,
   getLocalTodayIsoDate,
   isMedicationCurrentlyInUse,
 } from './helpers';
@@ -37,6 +33,8 @@ import { MedicationsOverviewSection } from './components/MedicationsOverviewSect
 import { ProvidersOverviewSection } from './components/ProvidersOverviewSection';
 import { ClinicalNotesSection } from './components/ClinicalNotesSection';
 import { ClinicalPdfModal } from './components/ClinicalPdfModal';
+import { VaccinationSection } from './components/VaccinationSection';
+import { HealthPlanSection } from './components/HealthPlanSection';
 
 const VALID_SECTIONS: ClinicalSectionKey[] = [
   'resumo',
@@ -48,6 +46,8 @@ const VALID_SECTIONS: ClinicalSectionKey[] = [
   'medicamentos',
   'profissionais',
   'observacoes',
+  'vacinas',
+  'plano-saude',
 ];
 
 function parseSectionParam(raw: string | null): ClinicalSectionKey {
@@ -67,6 +67,8 @@ function computeLastUpdatedAt(bundle: ClinicalRecordBundle): string | null {
   for (const a of bundle.allergies) timestamps.push(a.updated_at);
   for (const f of bundle.familyHistory) timestamps.push(f.updated_at);
   for (const n of bundle.clinicalNotes) timestamps.push(n.updated_at);
+  for (const v of bundle.vaccines ?? []) timestamps.push(v.updated_at);
+  for (const p of bundle.healthPlans ?? []) timestamps.push(p.updated_at);
   if (timestamps.length === 0) return null;
   timestamps.sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
   return timestamps[0] ?? null;
@@ -76,7 +78,6 @@ type FetchStatus = 'loading' | 'ready' | 'error';
 
 export function ClinicalRecordPage() {
   const {
-    activeProfile,
     activeProfileId,
     loading: profileLoading,
     refreshProfiles,
@@ -236,15 +237,6 @@ export function ClinicalRecordPage() {
     count?: number;
   }[] = [
     { key: 'resumo', label: 'Resumo', icon: LayoutDashboard },
-    { key: 'identificacao', label: 'Identificação', icon: UserRound },
-    {
-      key: 'diagnosticos',
-      label: 'Diagnósticos',
-      icon: HeartPulse,
-      count: readyBundle
-        ? getActiveClinicalConditions(readyBundle.conditions).length
-        : undefined,
-    },
     {
       key: 'alergias',
       label: 'Alergias',
@@ -284,6 +276,18 @@ export function ClinicalRecordPage() {
         : undefined,
     },
     {
+      key: 'vacinas',
+      label: 'Vacinação',
+      icon: Syringe,
+      count: readyBundle?.vaccines?.length,
+    },
+    {
+      key: 'plano-saude',
+      label: 'Plano de saúde',
+      icon: CreditCard,
+      count: readyBundle?.healthPlans?.length,
+    },
+    {
       key: 'observacoes',
       label: 'Observações',
       icon: NotebookPen,
@@ -291,62 +295,31 @@ export function ClinicalRecordPage() {
     },
   ];
 
-  const accentBadge =
-    PROFILE_ACCENT_STYLES[activeProfile?.avatar_accent ?? 'sage'].badge;
-  const headerDisplayName =
-    readyBundle?.identification?.social_name ||
-    readyBundle?.identification?.full_name ||
-    activeProfile?.name ||
-    'Meu prontuário';
-
   return (
     <div className="space-y-5 px-4 pt-4 pb-8 sm:px-5">
-      <header className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <PatientAvatar
-              profileId={activeProfileId}
-              name={headerDisplayName}
-              accent={activeProfile?.avatar_accent ?? 'sage'}
-              size="sm"
-            />
-            <div>
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-primary">
-                <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Prontuário pessoal</span>
-              </div>
-              <h1 className="font-display text-2xl leading-tight text-on-surface">
-                Prontuário
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Link
-              to="/perfil"
-              aria-label="Trocar perfil do prontuário"
-              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${accentBadge}`}
-            >
-              <UserCircle2 className="h-4 w-4" aria-hidden="true" />
-              <span className="max-w-[110px] truncate">
-                {headerDisplayName}
-              </span>
-            </Link>
-
-            <button
-              type="button"
-              disabled={!readyBundle}
-              onClick={() => {
-                if (readyBundle) setPdfModalOpen(true);
-              }}
-              aria-label="Exportar Resumo Clínico em PDF"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>PDF</span>
-            </button>
-          </div>
+      <header className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <ClipboardList
+            className="h-5 w-5 shrink-0 text-on-surface"
+            aria-hidden="true"
+          />
+          <h1 className="font-display text-2xl leading-tight text-on-surface">
+            Prontuário
+          </h1>
         </div>
+
+        <button
+          type="button"
+          disabled={!readyBundle}
+          onClick={() => {
+            if (readyBundle) setPdfModalOpen(true);
+          }}
+          aria-label="Exportar Resumo Clínico em PDF"
+          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>PDF</span>
+        </button>
       </header>
 
       {/* Navegação por seções independentes */}
@@ -480,6 +453,22 @@ export function ClinicalRecordPage() {
               key={readyBundle.profileId}
               bundle={readyBundle}
               onChanged={reloadClinicalNotes}
+            />
+          )}
+
+          {section === 'vacinas' && (
+            <VaccinationSection
+              key={`vac-${readyBundle.profileId}`}
+              profileId={readyBundle.profileId}
+              onChanged={() => void loadBundle()}
+            />
+          )}
+
+          {section === 'plano-saude' && (
+            <HealthPlanSection
+              key={`hp-${readyBundle.profileId}`}
+              profileId={readyBundle.profileId}
+              onChanged={() => void loadBundle()}
             />
           )}
 

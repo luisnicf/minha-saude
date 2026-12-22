@@ -3,9 +3,7 @@ import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   ClipboardList,
   Clock,
-  HeartPulse,
   Home,
-  LayoutGrid,
   Lock,
   Plus,
   Settings,
@@ -13,6 +11,7 @@ import {
   User,
 } from 'lucide-react';
 import { useAppLock } from '../../core/security/appLockProvider';
+import { BrandWordmark } from '../../modules/onboarding/components/OnboardingShell';
 import { QuickActionSheet } from './QuickActionSheet';
 
 interface NavDestination {
@@ -79,7 +78,6 @@ export function AppShell() {
   const [sheetOpen, setSheetOpen] = useState(false);
 
   const isHistoryRoute = pathname.startsWith('/historico');
-  const isModulesRoute = pathname === '/minha-saude';
   const isSettingsRoute = pathname.startsWith('/configuracoes');
 
   function renderDockButton(dest: NavDestination) {
@@ -90,7 +88,10 @@ export function AppShell() {
       <button
         key={dest.id}
         type="button"
-        onClick={() => navigate(dest.to)}
+        onClick={() => {
+          setSheetOpen(false);
+          navigate(dest.to);
+        }}
         aria-current={active ? 'page' : undefined}
         className={`flex min-h-[48px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1.5 py-1.5 text-[11px] font-semibold transition-all duration-200 sm:min-h-[44px] sm:flex-none sm:flex-row sm:gap-2 sm:rounded-full sm:px-4 sm:py-2 sm:text-xs ${
           active
@@ -116,38 +117,23 @@ export function AppShell() {
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
           <button
             type="button"
-            onClick={() => navigate('/')}
+            onClick={() => {
+              setSheetOpen(false);
+              navigate('/');
+            }}
             aria-label="Ir para o início do Minha Saúde"
-            className="inline-flex min-h-[38px] items-center gap-2 rounded-full px-1.5 text-left transition-opacity hover:opacity-85"
+            className="inline-flex min-h-[38px] items-center rounded-xl px-1 text-left transition-opacity hover:opacity-85"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-tint-sage text-primary">
-              <HeartPulse className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <span className="font-display text-sm tracking-tight text-on-surface sm:text-base">
-              Minha Saúde
-            </span>
+            <BrandWordmark variant="header" />
           </button>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
-              onClick={() => navigate('/minha-saude')}
-              aria-current={isModulesRoute ? 'page' : undefined}
-              aria-label="Abrir central de módulos"
-              title="Módulos"
-              className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition-colors sm:px-3.5 ${
-                isModulesRoute
-                  ? 'bg-tint-sage text-primary shadow-soft'
-                  : 'bg-surface-container/75 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
-              }`}
-            >
-              <LayoutGrid className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Módulos</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigate(isHistoryRoute ? '/' : '/historico')}
+              onClick={() => {
+                setSheetOpen(false);
+                navigate(isHistoryRoute ? '/' : '/historico');
+              }}
               aria-current={isHistoryRoute ? 'page' : undefined}
               aria-label={
                 isHistoryRoute ? 'Voltar ao início' : 'Abrir linha do tempo'
@@ -163,22 +149,6 @@ export function AppShell() {
               <span className="hidden sm:inline">Linha do tempo</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => navigate('/configuracoes')}
-              aria-current={isSettingsRoute ? 'page' : undefined}
-              aria-label="Abrir configurações"
-              title="Configurações"
-              className={`hidden min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-colors md:inline-flex ${
-                isSettingsRoute
-                  ? 'bg-tint-sage text-primary shadow-soft'
-                  : 'bg-surface-container/75 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
-              }`}
-            >
-              <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="hidden lg:inline">Configurações</span>
-            </button>
-
             {lockSettings.hasPin && (
               <button
                 type="button"
@@ -190,6 +160,24 @@ export function AppShell() {
                 <Lock className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setSheetOpen(false);
+                navigate('/configuracoes');
+              }}
+              aria-current={isSettingsRoute ? 'page' : undefined}
+              aria-label="Abrir configurações"
+              title="Configurações"
+              className={`inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-full text-xs font-semibold transition-colors ${
+                isSettingsRoute
+                  ? 'bg-tint-sage text-primary shadow-soft'
+                  : 'bg-surface-container/75 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
+              }`}
+            >
+              <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </button>
           </div>
         </div>
       </header>
@@ -210,12 +198,20 @@ export function AppShell() {
           <div className="px-0.5 sm:px-1">
             <button
               type="button"
-              onClick={() => setSheetOpen(true)}
-              aria-label="Novo registro rápido"
-              title="Novo registro rápido"
+              onClick={() => setSheetOpen((prev) => !prev)}
+              aria-expanded={sheetOpen}
+              aria-label={
+                sheetOpen ? 'Fechar registro rápido' : 'Novo registro rápido'
+              }
+              title={sheetOpen ? 'Fechar registro rápido' : 'Novo registro rápido'}
               className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-soft-elevated transition-all duration-200 hover:scale-105 hover:bg-primary-container active:scale-95 sm:h-11 sm:w-11 sm:rounded-full"
             >
-              <Plus className="h-5 w-5" aria-hidden="true" />
+              <Plus
+                className={`h-5 w-5 transition-transform duration-200 ${
+                  sheetOpen ? 'rotate-45' : ''
+                }`}
+                aria-hidden="true"
+              />
             </button>
           </div>
 

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PALETTE_STORAGE_KEY,
+  readSavedPalette,
   readSavedTheme,
+  readSavedThemeMode,
   resolveInitialTheme,
+  savePalettePreference,
+  saveThemeModePreference,
   saveThemePreference,
   THEME_STORAGE_KEY,
 } from './themeStorage';
@@ -42,5 +47,16 @@ describe('ThemeProvider — Tema claro como padrão inicial', () => {
     const storage = createMemoryStorage({ [THEME_STORAGE_KEY]: 'system' });
     expect(readSavedTheme(storage)).toBeNull();
     expect(resolveInitialTheme(storage)).toBe('light');
+  });
+
+  it('persiste modo de tema (claro, escuro e sistema) e paleta de cores escolhida', () => {
+    const storage = createMemoryStorage();
+    expect(readSavedPalette(storage)).toBe('sage');
+    savePalettePreference('lilac', storage);
+    expect(storage.getItem(PALETTE_STORAGE_KEY)).toBe('lilac');
+    expect(readSavedPalette(storage)).toBe('lilac');
+
+    saveThemeModePreference('system', storage);
+    expect(readSavedThemeMode(storage)).toBe('system');
   });
 });

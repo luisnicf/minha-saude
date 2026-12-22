@@ -247,12 +247,12 @@ export function ConditionsSection({ bundle, onChanged }: Props) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-tint-coral text-coral">
+          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-tint-lavender text-secondary">
             <HeartPulse className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
             <h2 className="text-base font-semibold text-on-surface">
-              Problemas de saúde e diagnósticos
+              Diagnósticos
             </h2>
             <p className="text-xs text-on-surface-variant">
               Cadastre condições clínicas com ou sem código CID.

@@ -82,7 +82,7 @@ export function AccessRecoveryModal({ open, onClose }: Props) {
             </span>
             <div>
               <h2 className="font-display text-lg text-on-surface">
-                Esqueceu seu PIN?
+                Esqueceu sua senha?
               </h2>
               <p className="text-xs text-on-surface-variant">
                 Procedimento seguro de recuperação de acesso offline
@@ -108,9 +108,9 @@ export function AccessRecoveryModal({ open, onClose }: Props) {
               <span>Por que não existe &ldquo;redefinição simples&rdquo;?</span>
             </div>
             <p className="text-on-surface-variant">
-              O PIN de 6 dígitos é armazenado de forma irreversível
+              A senha de 6 dígitos é armazenada de forma irreversível
               (PBKDF2-SHA256) e não há conta em nuvem. Para proteger sua
-              privacidade, ninguém pode trocar o PIN mantendo acesso aos dados
+              privacidade, ninguém pode trocar a senha mantendo acesso aos dados
               bloqueados neste aparelho — e redefinir o acesso nunca contorna a
               senha de backups criptografados (AES-GCM).
             </p>
@@ -135,7 +135,7 @@ export function AccessRecoveryModal({ open, onClose }: Props) {
                 </div>
                 <p className="text-xs text-on-surface-variant">
                   Substitui os dados bloqueados deste dispositivo pelo seu
-                  arquivo de backup e permite cadastrar um novo PIN de 6
+                  arquivo de backup e permite cadastrar uma nova senha de 6
                   dígitos. Se o backup for criptografado, a senha de
                   criptografia será obrigatória.
                 </p>
@@ -144,7 +144,7 @@ export function AccessRecoveryModal({ open, onClose }: Props) {
                   onClick={() => setRestoreOpen(true)}
                   className="min-h-[44px] w-full rounded-full bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-soft hover:bg-primary-container"
                 >
-                  Restaurar backup e definir novo PIN
+                  Restaurar backup e definir nova senha
                 </button>
               </div>
 
@@ -157,7 +157,7 @@ export function AccessRecoveryModal({ open, onClose }: Props) {
                 <p className="text-xs text-on-surface-variant">
                   Se você não possui um backup, a única forma de liberar o
                   aplicativo é apagar permanentemente todos os prontuários,
-                  exames, anexos e o PIN atual deste dispositivo.
+                  exames, anexos e a senha atual deste dispositivo.
                 </p>
                 <button
                   type="button"

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { format } from 'date-fns';
 import { ArrowLeft, Save } from 'lucide-react';
+import { useProfile } from '../profile/ProfileProvider';
 import { physicalRepository } from './repository';
 import type { PhysicalMetricType } from './types';
 
@@ -46,6 +47,7 @@ export function PhysicalFormPage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { activeProfileId } = useProfile();
   const isEditing = Boolean(id);
 
   const initialParam = searchParams.get('tipo');
@@ -92,13 +94,13 @@ export function PhysicalFormPage() {
       const hint = searchParams.get('tipo');
       const [w, bp, hr] = await Promise.all([
         !hint || hint === 'peso'
-          ? physicalRepository.getWeightById(id)
+          ? physicalRepository.getWeightById(id, activeProfileId)
           : Promise.resolve(null),
         !hint || hint === 'pressao'
-          ? physicalRepository.getBloodPressureById(id)
+          ? physicalRepository.getBloodPressureById(id, activeProfileId)
           : Promise.resolve(null),
         !hint || hint === 'frequencia'
-          ? physicalRepository.getHeartRateById(id)
+          ? physicalRepository.getHeartRateById(id, activeProfileId)
           : Promise.resolve(null),
       ]);
 
@@ -108,9 +110,9 @@ export function PhysicalFormPage() {
       let foundHr = hr;
       if (!foundWeight && !foundBp && !foundHr && hint) {
         [foundWeight, foundBp, foundHr] = await Promise.all([
-          physicalRepository.getWeightById(id),
-          physicalRepository.getBloodPressureById(id),
-          physicalRepository.getHeartRateById(id),
+          physicalRepository.getWeightById(id, activeProfileId),
+          physicalRepository.getBloodPressureById(id, activeProfileId),
+          physicalRepository.getHeartRateById(id, activeProfileId),
         ]);
       }
 
@@ -151,7 +153,7 @@ export function PhysicalFormPage() {
     } finally {
       setLoading(false);
     }
-  }, [id, searchParams]);
+  }, [id, searchParams, activeProfileId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadExisting());
@@ -215,9 +217,9 @@ export function PhysicalFormPage() {
         };
 
         if (isEditing && id) {
-          await physicalRepository.updateWeight(id, payload);
+          await physicalRepository.updateWeight(id, payload, activeProfileId);
         } else {
-          await physicalRepository.createWeight(payload);
+          await physicalRepository.createWeight({ ...payload, profile_id: activeProfileId });
         }
         navigate('/saude-fisica?tipo=peso', { replace: true });
       } catch (error) {
@@ -268,9 +270,9 @@ export function PhysicalFormPage() {
         };
 
         if (isEditing && id) {
-          await physicalRepository.updateBloodPressure(id, payload);
+          await physicalRepository.updateBloodPressure(id, payload, activeProfileId);
         } else {
-          await physicalRepository.createBloodPressure(payload);
+          await physicalRepository.createBloodPressure({ ...payload, profile_id: activeProfileId });
         }
         navigate('/saude-fisica?tipo=pressao', { replace: true });
       } catch (error) {
@@ -299,9 +301,9 @@ export function PhysicalFormPage() {
       };
 
       if (isEditing && id) {
-        await physicalRepository.updateHeartRate(id, payload);
+        await physicalRepository.updateHeartRate(id, payload, activeProfileId);
       } else {
-        await physicalRepository.createHeartRate(payload);
+        await physicalRepository.createHeartRate({ ...payload, profile_id: activeProfileId });
       }
       navigate('/saude-fisica?tipo=frequencia', { replace: true });
     } catch (error) {

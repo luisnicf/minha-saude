@@ -530,7 +530,7 @@ describe('Fase 2 — Ficha Clínica Completa (SQLite real via sql.js)', () => {
     });
 
     const exportedJson = await backupService.exportAllData();
-    expect(JSON.parse(exportedJson).schemaVersion).toBe(4);
+    expect(JSON.parse(exportedJson).schemaVersion).toBe(5);
 
     await backupService.clearAllData();
     expect(await clinicalRepository.getIdentification()).toBeNull();

@@ -19,6 +19,73 @@ export type WebStorageErrorCode =
   | 'IDB_READ_FAILED'
   | 'DB_CORRUPTED';
 
+export type PersistentStorageStatus =
+  | 'unknown'
+  | 'granted'
+  | 'denied'
+  | 'unavailable';
+
+export interface StorageManagerLike {
+  persisted?: () => Promise<boolean>;
+  persist?: () => Promise<boolean>;
+}
+
+let persistentStorageStatus: PersistentStorageStatus = 'unknown';
+
+export function getWebPersistentStorageStatus(): PersistentStorageStatus {
+  return persistentStorageStatus;
+}
+
+export function resetWebPersistentStorageStatusForTests(): void {
+  persistentStorageStatus = 'unknown';
+}
+
+/**
+ * Solicita armazenamento persistente (navigator.storage.persist) na Web,
+ * verificando antes se já foi concedido (persisted()) e evitando chamadas repetidas.
+ * Nunca lança erro nem interrompe a inicialização do banco.
+ */
+export async function requestWebPersistentStorage(
+  storageManager?: StorageManagerLike | null,
+  options?: { isNative?: boolean }
+): Promise<PersistentStorageStatus> {
+  const isNative = options?.isNative ?? Capacitor.isNativePlatform();
+  if (isNative) {
+    return 'unavailable';
+  }
+  if (persistentStorageStatus !== 'unknown') {
+    return persistentStorageStatus;
+  }
+
+  const manager =
+    storageManager !== undefined
+      ? storageManager
+      : typeof navigator !== 'undefined'
+        ? (navigator.storage as StorageManagerLike | undefined)
+        : undefined;
+
+  if (!manager || typeof manager.persist !== 'function') {
+    persistentStorageStatus = 'unavailable';
+    return persistentStorageStatus;
+  }
+
+  try {
+    if (typeof manager.persisted === 'function') {
+      const alreadyPersisted = await manager.persisted();
+      if (alreadyPersisted) {
+        persistentStorageStatus = 'granted';
+        return persistentStorageStatus;
+      }
+    }
+    const granted = await manager.persist();
+    persistentStorageStatus = granted ? 'granted' : 'denied';
+    return persistentStorageStatus;
+  } catch {
+    persistentStorageStatus = 'denied';
+    return persistentStorageStatus;
+  }
+}
+
 export class WebStorageError extends Error {
   public readonly code: WebStorageErrorCode;
   public readonly originalError?: unknown;
@@ -419,13 +486,7 @@ class DatabaseService {
       }
       await this.executeRaw('PRAGMA foreign_keys = ON;', false);
     } else {
-      if (
-        typeof navigator !== 'undefined' &&
-        navigator.storage &&
-        typeof navigator.storage.persist === 'function'
-      ) {
-        void navigator.storage.persist().catch(() => undefined);
-      }
+      void requestWebPersistentStorage(undefined, { isNative: false });
       const SQL = await initSqlJs({
         locateFile: () => sqlWasmUrl,
       });

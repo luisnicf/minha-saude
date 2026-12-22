@@ -4,7 +4,7 @@ import {
   BiometryType,
   NativeBiometric,
 } from '@capgo/capacitor-native-biometric';
-import { db } from '../database/connection';
+import { db, type TransactionClient } from '../database/connection';
 import { nowIso } from '../../shared/utils/id';
 
 export const SECURITY_SETTING_KEYS = [
@@ -24,6 +24,11 @@ const FAILED_ATTEMPTS_KEY = 'security_pin_failed_attempts';
 const LOCKED_UNTIL_KEY = 'security_pin_locked_until';
 
 const PBKDF2_ITERATIONS = 100_000;
+// Limites aceitos para credenciais armazenadas: o valor legítimo atual é 100.000.
+// O teto impede negação de serviço por valores adulterados; o piso impede
+// credenciais enfraquecidas.
+export const PBKDF2_MIN_ITERATIONS = 100_000;
+export const PBKDF2_MAX_ITERATIONS = 1_000_000;
 const PBKDF2_PREFIX = 'pbkdf2$';
 const MAX_LOCKOUT_SECONDS = 300;
 
@@ -80,6 +85,48 @@ async function deleteSetting(key: string): Promise<void> {
   await db.run('DELETE FROM app_settings WHERE key = ?;', [key]);
 }
 
+async function setSettingTx(
+  tx: TransactionClient,
+  key: string,
+  value: string
+): Promise<void> {
+  await tx.run(
+    `INSERT INTO app_settings (key, value, updated_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;`,
+    [key, value, nowIso()]
+  );
+}
+
+async function deleteSettingTx(tx: TransactionClient, key: string): Promise<void> {
+  await tx.run('DELETE FROM app_settings WHERE key = ?;', [key]);
+}
+
+export function isValidPbkdf2Iterations(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= PBKDF2_MIN_ITERATIONS &&
+    value <= PBKDF2_MAX_ITERATIONS
+  );
+}
+
+/**
+ * Interpreta `pbkdf2$<iterações>$<hex>` validando rigorosamente os parâmetros.
+ * Retorna null para formato inválido ou iterações fora dos limites.
+ */
+export function parseStoredPbkdf2Hash(
+  stored: string
+): { iterations: number; digest: string } | null {
+  const parts = stored.split('$');
+  if (parts.length !== 3 || `${parts[0]}$` !== PBKDF2_PREFIX) return null;
+  if (!/^\d+$/.test(parts[1])) return null;
+  const iterations = Number(parts[1]);
+  if (!isValidPbkdf2Iterations(iterations)) return null;
+  if (!/^[0-9a-f]{64}$/.test(parts[2])) return null;
+  return { iterations, digest: parts[2] };
+}
+
 function generateSalt(): string {
   const bytes = new Uint8Array(16);
   if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
@@ -129,9 +176,12 @@ export async function derivePbkdf2Hash(
   salt: string,
   iterations = PBKDF2_ITERATIONS
 ): Promise<string> {
+  if (!isValidPbkdf2Iterations(iterations)) {
+    throw new Error('Parâmetros de derivação da senha inválidos.');
+  }
   if (typeof crypto === 'undefined' || !crypto.subtle) {
     throw new Error(
-      'Web Crypto API indisponível neste contexto. Utilize HTTPS ou o aplicativo Android para proteger o PIN.'
+      'Web Crypto API indisponível neste contexto. Utilize HTTPS ou o aplicativo Android para proteger a senha.'
     );
   }
 
@@ -177,7 +227,7 @@ export async function createRecoveryPinSettingsRows(
   timestampIso: string
 ): Promise<{ key: string; value: string; updated_at: string }[]> {
   if (!isValidSixDigitPin(newPin)) {
-    throw new Error('O novo PIN deve conter exatamente 6 dígitos numéricos.');
+    throw new Error('A nova senha deve conter exatamente 6 dígitos numéricos.');
   }
   const salt = generateSalt();
   const digest = await derivePbkdf2Hash(newPin, salt);
@@ -199,7 +249,7 @@ function mapAvailabilityError(errorCode?: BiometricAuthError): string {
       return 'Configure um bloqueio de tela no sistema para habilitar a biometria.';
     case BiometricAuthError.USER_LOCKOUT:
     case BiometricAuthError.USER_TEMPORARY_LOCKOUT:
-      return 'Biometria temporariamente bloqueada pelo sistema. Use seu PIN de 6 dígitos.';
+      return 'Biometria temporariamente bloqueada pelo sistema. Use sua senha de 6 dígitos.';
     default:
       return 'Autenticação biométrica indisponível neste dispositivo.';
   }
@@ -267,13 +317,13 @@ export const appLockService = {
 
   async setPin(pin: string, currentPin?: string): Promise<void> {
     if (!isValidSixDigitPin(pin)) {
-      throw new Error('O PIN deve conter exatamente 6 dígitos numéricos.');
+      throw new Error('A senha deve conter exatamente 6 dígitos numéricos.');
     }
 
     const existingHash = await getSetting(PIN_HASH_KEY);
     if (existingHash) {
       if (!currentPin) {
-        throw new Error('Informe o PIN atual para definir um novo PIN.');
+        throw new Error('Informe a senha atual para definir uma nova senha.');
       }
       const check = await this.verifyPinDetailed(currentPin);
       if (!check.ok) {
@@ -282,17 +332,20 @@ export const appLockService = {
             `Muitas tentativas incorretas. Aguarde ${check.lockoutSeconds}s para tentar novamente.`
           );
         }
-        throw new Error('O PIN atual informado está incorreto.');
+        throw new Error('A senha atual informada está incorreta.');
       }
     }
 
     const salt = generateSalt();
     const digest = await derivePbkdf2Hash(pin, salt);
-    await Promise.all([
-      setSetting(PIN_SALT_KEY, salt),
-      setSetting(PIN_HASH_KEY, digest),
-      this.resetFailedAttempts(),
-    ]);
+    // Atômico: salt e hash são gravados juntos ou nenhum dos dois (rollback).
+    await db.transaction(async (tx) => {
+      await setSettingTx(tx, PIN_SALT_KEY, salt);
+      await setSettingTx(tx, PIN_HASH_KEY, digest);
+      await deleteSettingTx(tx, FAILED_ATTEMPTS_KEY);
+      await deleteSettingTx(tx, LOCKED_UNTIL_KEY);
+    });
+    monotonicLockoutUntilMs = 0;
   },
 
   async verifyPinDetailed(pin: string): Promise<PinVerifyResult> {
@@ -317,9 +370,13 @@ export const appLockService = {
     let shouldUpgradeToPbkdf2 = false;
 
     if (storedHash.startsWith(PBKDF2_PREFIX)) {
-      const parts = storedHash.split('$');
-      const iterations = Number(parts[1]) || PBKDF2_ITERATIONS;
-      const candidate = await derivePbkdf2Hash(pin, storedSalt, iterations);
+      const parsed = parseStoredPbkdf2Hash(storedHash);
+      if (!parsed) {
+        // Credencial armazenada com parâmetros inválidos/adulterados: rejeita sem
+        // executar derivação custosa. O acesso é recuperável pelo fluxo seguro.
+        return { ok: false };
+      }
+      const candidate = await derivePbkdf2Hash(pin, storedSalt, parsed.iterations);
       matched = constantTimeEquals(candidate, storedHash);
     } else {
       const candidate = await legacyHashPin(pin, storedSalt);
@@ -365,7 +422,7 @@ export const appLockService = {
     const existingHash = await getSetting(PIN_HASH_KEY);
     if (existingHash) {
       if (!currentPin) {
-        throw new Error('Informe o PIN atual para desativar o bloqueio.');
+        throw new Error('Informe a senha atual para desativar o bloqueio.');
       }
       const check = await this.verifyPinDetailed(currentPin);
       if (!check.ok) {
@@ -374,16 +431,19 @@ export const appLockService = {
             `Muitas tentativas incorretas. Aguarde ${check.lockoutSeconds}s para tentar novamente.`
           );
         }
-        throw new Error('O PIN atual informado está incorreto.');
+        throw new Error('A senha atual informada está incorreta.');
       }
     }
 
-    await Promise.all([
-      deleteSetting(PIN_HASH_KEY),
-      deleteSetting(PIN_SALT_KEY),
-      setSetting(BIOMETRIC_ENABLED_KEY, '0'),
-      this.resetFailedAttempts(),
-    ]);
+    // Atômico: nunca permanece hash sem salt (ou salt sem hash).
+    await db.transaction(async (tx) => {
+      await deleteSettingTx(tx, PIN_HASH_KEY);
+      await deleteSettingTx(tx, PIN_SALT_KEY);
+      await setSettingTx(tx, BIOMETRIC_ENABLED_KEY, '0');
+      await deleteSettingTx(tx, FAILED_ATTEMPTS_KEY);
+      await deleteSettingTx(tx, LOCKED_UNTIL_KEY);
+    });
+    monotonicLockoutUntilMs = 0;
   },
 
   async setBiometricEnabled(enabled: boolean): Promise<void> {
@@ -445,7 +505,7 @@ export const appLockService = {
         success: false,
         message:
           availability.reason ??
-          'Biometria indisponível neste momento. Use o PIN de 6 dígitos.',
+          'Biometria indisponível neste momento. Use a senha de 6 dígitos.',
       };
     }
 
@@ -454,7 +514,7 @@ export const appLockService = {
         title: 'Desbloquear Minha Saúde',
         subtitle: 'Confirme sua identidade',
         description: 'Use sua biometria para acessar seus registros locais.',
-        negativeButtonText: 'Usar PIN',
+        negativeButtonText: 'Usar senha',
         maxAttempts: 3,
       });
       await this.resetFailedAttempts();
@@ -468,7 +528,7 @@ export const appLockService = {
       ) {
         return {
           success: false,
-          message: 'Autenticação cancelada. Use seu PIN de 6 dígitos.',
+          message: 'Autenticação cancelada. Use sua senha de 6 dígitos.',
         };
       }
       if (
@@ -478,13 +538,13 @@ export const appLockService = {
         return {
           success: false,
           message:
-            'Biometria bloqueada temporariamente pelo sistema. Use seu PIN de 6 dígitos.',
+            'Biometria bloqueada temporariamente pelo sistema. Use sua senha de 6 dígitos.',
         };
       }
       return {
         success: false,
         message:
-          'Não foi possível confirmar a biometria. Use o PIN de 6 dígitos.',
+          'Não foi possível confirmar a biometria. Use a senha de 6 dígitos.',
       };
     }
   },

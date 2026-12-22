@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useProfile } from '../profile/ProfileProvider';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { ArrowLeft, Save } from 'lucide-react';
@@ -29,6 +30,7 @@ function parseTags(raw: string): string[] {
 export function JournalFormPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { activeProfileId } = useProfile();
   const isEditing = Boolean(id);
 
   const [title, setTitle] = useState('');
@@ -46,11 +48,11 @@ export function JournalFormPage() {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const moods = await moodRepository.listEntries();
+      const moods = await moodRepository.listEntries(undefined, activeProfileId);
       setMoodOptions(moods);
 
       if (id) {
-        const existing = await journalRepository.getById(id);
+        const existing = await journalRepository.getById(id, activeProfileId);
         if (!existing) {
           setNotFound(true);
           setErrorMessage('Anotação não encontrada.');
@@ -68,7 +70,7 @@ export function JournalFormPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, activeProfileId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadData());
@@ -105,9 +107,9 @@ export function JournalFormPage() {
       };
 
       if (isEditing && id) {
-        await journalRepository.update(id, payload);
+        await journalRepository.update(id, payload, activeProfileId);
       } else {
-        await journalRepository.create(payload);
+        await journalRepository.create({ ...payload, profile_id: activeProfileId });
       }
 
       navigate('/diario', { replace: true });

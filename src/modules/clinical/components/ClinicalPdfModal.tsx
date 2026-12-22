@@ -62,6 +62,26 @@ const SECTION_CHECKBOXES: {
     label: '7. Observações clínicas',
     description: 'Anotações clínicas gerais e orientações profissionais.',
   },
+  {
+    key: 'vaccines',
+    label: '8. Carteira de vacinação',
+    description: 'Vacinas aplicadas e próximas doses previstas (se houver).',
+  },
+  {
+    key: 'healthPlans',
+    label: '9. Plano de saúde',
+    description: 'Operadora, matrícula, titular e telefone de atendimento (se houver).',
+  },
+  {
+    key: 'menstrualCycles',
+    label: '10. Histórico menstrual',
+    description: 'Últimos ciclos registrados quando o módulo Saúde da Mulher está ativo.',
+  },
+  {
+    key: 'specializedRecords',
+    label: '11. Acompanhamento especializado',
+    description: 'Registros relevantes dos módulos especializados ativos no perfil.',
+  },
 ];
 
 export function ClinicalPdfModal({ open, bundle, onClose }: Props) {

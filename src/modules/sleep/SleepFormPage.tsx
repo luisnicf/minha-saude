@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useProfile } from '../profile/ProfileProvider';
 import { format } from 'date-fns';
 import { ArrowLeft, Save } from 'lucide-react';
 import { sleepRepository } from './repository';
@@ -29,6 +30,7 @@ function defaultSleepEnd(): string {
 export function SleepFormPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { activeProfileId } = useProfile();
   const isEditing = Boolean(id);
 
   const [sleepStart, setSleepStart] = useState<string>(() => defaultSleepStart());
@@ -47,7 +49,7 @@ export function SleepFormPage() {
     if (!id) return;
     setLoading(true);
     try {
-      const existing = await sleepRepository.getById(id);
+      const existing = await sleepRepository.getById(id, activeProfileId);
       if (!existing) {
         setNotFound(true);
         setErrorMessage('Registro de sono não encontrado.');
@@ -65,7 +67,7 @@ export function SleepFormPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, activeProfileId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadEntry());
@@ -110,9 +112,9 @@ export function SleepFormPage() {
       };
 
       if (isEditing && id) {
-        await sleepRepository.update(id, payload);
+        await sleepRepository.update(id, payload, activeProfileId);
       } else {
-        await sleepRepository.create(payload);
+        await sleepRepository.create({ ...payload, profile_id: activeProfileId });
       }
 
       navigate('/sono', { replace: true });

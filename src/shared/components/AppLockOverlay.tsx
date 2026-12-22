@@ -17,6 +17,15 @@ import {
 } from 'lucide-react';
 import { useAppLock } from '../../core/security/appLockProvider';
 import { appLockService } from '../../core/security/appLockService';
+import { rememberMeService } from '../../core/security/rememberMeService';
+import {
+  createAutoBiometricCoordinator,
+  createExclusiveGuard,
+  persistAccessPreferenceSafely,
+  type PreferencesStatus,
+} from '../../core/security/accessFlow';
+import { profilesRepository } from '../../modules/profile/repository';
+import type { Profile } from '../../modules/profile/types';
 import {
   AuthorialEcgPulse,
   BrandWordmark,
@@ -48,32 +57,95 @@ export function AppLockOverlay() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [lockoutSeconds, setLockoutSeconds] = useState(0);
+  const [lockoutChecked, setLockoutChecked] = useState(false);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [rememberMe, setRememberMe] = useState(false);
+  const [localProfiles, setLocalProfiles] = useState<Profile[]>([]);
+  const [selectedProfileId, setSelectedProfileId] = useState<string>('');
+  const [prefsStatus, setPrefsStatus] = useState<PreferencesStatus>('loading');
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const autoBiometricTriggeredRef = useRef(false);
+  const [autoBiometric] = useState(() => createAutoBiometricCoordinator());
+  // Guarda síncrona: impede senha e biometria simultâneas (estado React é assíncrono).
+  const [attemptGuard] = useState(() => createExclusiveGuard());
+
+  // Valores mais recentes lidos pelos callbacks sem recriá-los (evita closures obsoletos).
+  const latestRef = useRef({
+    rememberMe: false,
+    selectedProfileId: '',
+    prefsStatus: 'loading' as PreferencesStatus,
+  });
+  useEffect(() => {
+    latestRef.current = { rememberMe, selectedProfileId, prefsStatus };
+  }, [rememberMe, selectedProfileId, prefsStatus]);
 
   const canUseBiometric = settings.biometricEnabled && biometricAvailable;
   const overlayVisible = isLocked && settings.hasPin;
 
   useBodyScrollLock(overlayVisible);
 
-  // Verifica bloqueio progressivo persistido ao exibir overlay
+  // Carrega preferência "Lembrar de mim" e perfis locais (sem armazenar senhas)
   useEffect(() => {
-    if (!isLocked || !settings.hasPin) {
-      autoBiometricTriggeredRef.current = false;
-      return;
-    }
+    if (!overlayVisible) return;
     let active = true;
-    void appLockService.getRemainingLockoutSeconds().then((sec) => {
-      if (active && sec > 0) {
-        setLockoutSeconds(sec);
-      }
-    });
+    void Promise.all([
+      rememberMeService.getPreference(),
+      profilesRepository.listProfiles(),
+      profilesRepository.getActiveProfileId(),
+    ])
+      .then(([pref, list, activeId]) => {
+        if (!active) return;
+        setRememberMe(pref.enabled);
+        setLocalProfiles(list);
+        const preferred =
+          pref.enabled &&
+          pref.profileId &&
+          list.some((p) => p.id === pref.profileId)
+            ? pref.profileId
+            : activeId;
+        setSelectedProfileId(preferred);
+        setPrefsStatus('loaded');
+      })
+      .catch(() => {
+        // Falha de leitura: a preferência persistida NÃO será sobrescrita.
+        if (active) setPrefsStatus('failed');
+      });
     return () => {
       active = false;
     };
-  }, [isLocked, settings.hasPin]);
+  }, [overlayVisible]);
+
+  const persistAccessPreference = useCallback(async () => {
+    const latest = latestRef.current;
+    await persistAccessPreferenceSafely(latest, {
+      setActiveProfileId: (id) => profilesRepository.setActiveProfileId(id),
+      savePreference: (enabled, profileId) =>
+        rememberMeService.savePreference(enabled, profileId),
+    });
+  }, []);
+
+  // Verifica bloqueio progressivo persistido ao exibir overlay
+  useEffect(() => {
+    if (!isLocked || !settings.hasPin) {
+      autoBiometric.reset();
+      return;
+    }
+    let active = true;
+    void appLockService
+      .getRemainingLockoutSeconds()
+      .then((sec) => {
+        if (active && sec > 0) {
+          setLockoutSeconds(sec);
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLockoutChecked(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isLocked, settings.hasPin, autoBiometric]);
 
   // Contagem regressiva do bloqueio progressivo
   useEffect(() => {
@@ -88,16 +160,17 @@ export function AppLockOverlay() {
     async (candidate: string) => {
       if (lockoutSeconds > 0 || submitting) return;
       if (candidate.length !== 6) {
-        setErrorMsg('Informe os 6 dígitos do PIN.');
+        setErrorMsg('Informe os 6 dígitos da senha.');
         inputRef.current?.focus();
         return;
       }
+      if (!attemptGuard.tryAcquire()) return;
 
       setSubmitting(true);
       setErrorMsg(null);
-      setStatusMsg('Verificando PIN localmente...');
+      setStatusMsg('Verificando senha localmente...');
       try {
-        const res = await unlockWithPin(candidate);
+        const res = await unlockWithPin(candidate, persistAccessPreference);
         if (res.ok) {
           setPin('');
           setLockoutSeconds(0);
@@ -115,27 +188,42 @@ export function AppLockOverlay() {
             res.remainingAttempts > 0
           ) {
             setErrorMsg(
-              `PIN incorreto. Restam ${res.remainingAttempts} tentativa(s) antes do bloqueio temporário.`
+              `Senha incorreta. Restam ${res.remainingAttempts} tentativa(s) antes do bloqueio temporário.`
             );
           } else {
-            setErrorMsg('PIN incorreto. Tente novamente.');
+            setErrorMsg('Senha incorreta. Tente novamente.');
           }
           inputRef.current?.focus();
         }
+      } catch (err) {
+        setPin('');
+        setStatusMsg(null);
+        setErrorMsg(
+          err instanceof Error
+            ? `Não foi possível confirmar o perfil selecionado: ${err.message}`
+            : 'Não foi possível confirmar o perfil selecionado. Tente novamente.'
+        );
       } finally {
+        attemptGuard.release();
         setSubmitting(false);
       }
     },
-    [lockoutSeconds, submitting, unlockWithPin]
+    [
+      lockoutSeconds,
+      submitting,
+      unlockWithPin,
+      persistAccessPreference,
+      attemptGuard,
+    ]
   );
 
   const handleBiometric = useCallback(async () => {
-    if (submitting) return;
+    if (!attemptGuard.tryAcquire()) return;
     setErrorMsg(null);
     setStatusMsg('Aguardando confirmação biométrica...');
     setSubmitting(true);
     try {
-      const result = await unlockWithBiometric();
+      const result = await unlockWithBiometric(persistAccessPreference);
       if (result.success) {
         setPin('');
         setLockoutSeconds(0);
@@ -144,37 +232,45 @@ export function AppLockOverlay() {
         setStatusMsg(null);
         setErrorMsg(
           result.message ??
-            'Biometria indisponível neste momento. Use o PIN de 6 dígitos.'
+            'Biometria indisponível neste momento. Use a senha de 6 dígitos.'
         );
       }
+    } catch (err) {
+      setStatusMsg(null);
+      setErrorMsg(
+        err instanceof Error
+          ? `Não foi possível confirmar o perfil selecionado: ${err.message}`
+          : 'Não foi possível confirmar o perfil selecionado. Tente novamente.'
+      );
     } finally {
+      attemptGuard.release();
       setSubmitting(false);
     }
-  }, [submitting, unlockWithBiometric]);
+  }, [unlockWithBiometric, persistAccessPreference, attemptGuard]);
 
-  // Aciona biometria automaticamente na abertura quando habilitada e disponível (uma única vez por bloqueio)
+  // Biometria automática: inicia UMA vez, somente após preferências e bloqueio
+  // progressivo estarem resolvidos. Sem timeouts arbitrários e sem cancelamento
+  // por re-render; a tentativa em andamento é protegida pela guarda exclusiva.
   useEffect(() => {
-    if (
-      !isLocked ||
-      !settings.hasPin ||
-      !canUseBiometric ||
-      recoveryOpen ||
-      lockoutSeconds > 0 ||
-      autoBiometricTriggeredRef.current
-    ) {
-      return;
-    }
-    autoBiometricTriggeredRef.current = true;
-    const timer = window.setTimeout(() => {
+    const shouldStart = autoBiometric.shouldStart({
+      overlayVisible,
+      biometricUsable: canUseBiometric,
+      prefsSettled: prefsStatus !== 'loading',
+      lockoutChecked,
+      lockoutSeconds,
+      recoveryOpen,
+    });
+    if (shouldStart) {
       void handleBiometric();
-    }, 220);
-    return () => window.clearTimeout(timer);
+    }
   }, [
-    isLocked,
-    settings.hasPin,
+    autoBiometric,
+    overlayVisible,
     canUseBiometric,
-    recoveryOpen,
+    prefsStatus,
+    lockoutChecked,
     lockoutSeconds,
+    recoveryOpen,
     handleBiometric,
   ]);
 
@@ -209,7 +305,7 @@ export function AppLockOverlay() {
           </section>
 
           {/* Cartão Modern Glass de Acesso */}
-          <OnboardingGlassCard ariaLabel="Desbloqueio por PIN ou biometria" className="p-4">
+          <OnboardingGlassCard ariaLabel="Desbloqueio por senha ou biometria" className="p-4">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -217,13 +313,41 @@ export function AppLockOverlay() {
               }}
               className="flex flex-col gap-3"
             >
-              {/* Cabeçalho PIN + 6 indicadores visuais */}
+              {/* Seletor discreto de perfil quando houver múltiplos perfis no dispositivo */}
+              {localProfiles.length > 1 && (
+                <div className="space-y-1">
+                  <label
+                    htmlFor="lock-profile-select"
+                    className="block text-xs font-semibold tracking-wide text-[#4A5C55]"
+                  >
+                    Perfil de acesso
+                  </label>
+                  <select
+                    id="lock-profile-select"
+                    value={selectedProfileId}
+                    onChange={(e) => setSelectedProfileId(e.target.value)}
+                    disabled={isDisabled}
+                    className="min-h-[42px] w-full rounded-[14px] border border-[#DCE5DF] bg-[#F7FAF8]/90 px-3 text-xs font-semibold text-[#083D2D] focus:border-[#005139] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#005139]/20"
+                  >
+                    {localProfiles.map((prof) => (
+                      <option key={prof.id} value={prof.id}>
+                        {prof.name}
+                        {prof.relationship_label
+                          ? ` (${prof.relationship_label})`
+                          : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Cabeçalho Senha + 6 indicadores visuais */}
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="lock-pin-input"
                   className="text-xs font-semibold tracking-wide text-[#4A5C55]"
                 >
-                  PIN de acesso
+                  Senha de acesso
                 </label>
                 <div
                   aria-label={`${pin.length} de 6 dígitos informados`}
@@ -274,7 +398,7 @@ export function AppLockOverlay() {
                     type="button"
                     disabled={isDisabled}
                     onClick={() => setShowPin((prev) => !prev)}
-                    aria-label={showPin ? 'Ocultar PIN' : 'Mostrar PIN'}
+                    aria-label={showPin ? 'Ocultar senha' : 'Mostrar senha'}
                     className="absolute right-2 inline-flex h-8 w-8 items-center justify-center rounded-full text-[#4A5C55] transition-colors hover:text-[#083D2D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#005139]"
                   >
                     {showPin ? (
@@ -319,6 +443,18 @@ export function AppLockOverlay() {
                 </p>
               )}
 
+              {/* Opção Lembrar de mim (memoriza apenas o perfil selecionado, preservando a autenticação) */}
+              <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-xs font-medium text-[#4A5C55]">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => setRememberMe(e.target.checked)}
+                  disabled={isDisabled}
+                  className="h-4 w-4 rounded border-[#DCE5DF] accent-[#005139]"
+                />
+                <span>Lembrar de mim neste dispositivo</span>
+              </label>
+
               {/* Botão primário */}
               <button
                 type="submit"
@@ -339,7 +475,7 @@ export function AppLockOverlay() {
                 className={`w-full ${ONBOARDING_BTN_GLASS_CLASS}`}
               >
                 <KeyRound className="h-3.5 w-3.5 text-[#0E6B4E]" aria-hidden="true" />
-                <span>Esqueci meu PIN / Recuperar acesso</span>
+                <span>Esqueci minha senha / Recuperar acesso</span>
               </button>
             </form>
           </OnboardingGlassCard>

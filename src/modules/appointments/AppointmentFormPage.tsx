@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useProfile } from '../profile/ProfileProvider';
 import { format } from 'date-fns';
 import { ArrowLeft, Plus, Save } from 'lucide-react';
 import { appointmentsRepository } from './repository';
@@ -22,6 +23,7 @@ function toLocalDateTime(iso?: string | null): string {
 export function AppointmentFormPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { activeProfileId } = useProfile();
   const isEditing = Boolean(id);
 
   const [doctors, setDoctors] = useState<Doctor[]>([]);
@@ -57,8 +59,8 @@ export function AppointmentFormPage() {
     setLoading(true);
     try {
       const [docs, locs, appts] = await Promise.all([
-        appointmentsRepository.listDoctors(),
-        appointmentsRepository.listLocations(),
+        appointmentsRepository.listDoctors(activeProfileId),
+        appointmentsRepository.listLocations(activeProfileId),
         appointmentsRepository.listAppointments(),
       ]);
       setDoctors(docs);
@@ -66,7 +68,7 @@ export function AppointmentFormPage() {
       setAllAppointments(appts.filter((a) => a.id !== id));
 
       if (id) {
-        const current = await appointmentsRepository.getAppointmentById(id);
+        const current = await appointmentsRepository.getAppointmentById(id, activeProfileId);
         if (!current) {
           setNotFound(true);
           setErrorMessage('Consulta não encontrada.');
@@ -94,7 +96,7 @@ export function AppointmentFormPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, activeProfileId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadFormData());
@@ -169,9 +171,9 @@ export function AppointmentFormPage() {
       };
 
       if (isEditing && id) {
-        await appointmentsRepository.updateAppointment(id, payload);
+        await appointmentsRepository.updateAppointment(id, payload, activeProfileId);
       } else {
-        await appointmentsRepository.createAppointment(payload);
+        await appointmentsRepository.createAppointment({ ...payload, profile_id: activeProfileId });
       }
 
       navigate('/agenda', { replace: true });

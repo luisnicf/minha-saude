@@ -8,11 +8,12 @@ import {
   Calendar,
   ChevronDown,
   ChevronRight,
+  CreditCard,
   FileText,
   HeartPulse,
   Phone,
   Pill,
-  ShieldAlert,
+  Syringe,
   UserRound,
   Users,
 } from 'lucide-react';
@@ -54,7 +55,7 @@ interface AccordionItemProps {
   icon: ReactNode;
   iconBg: string;
   expanded: boolean;
-  alert?: boolean;
+  cardTone?: 'default' | 'red';
   onToggle: () => void;
   actionLabel: string;
   onAction: () => void;
@@ -68,16 +69,17 @@ function ClinicalAccordionCard({
   icon,
   iconBg,
   expanded,
-  alert = false,
+  cardTone = 'default',
   onToggle,
   actionLabel,
   onAction,
   children,
 }: AccordionItemProps) {
+  const isRed = cardTone === 'red';
   return (
     <section
       className={`ms-glass-card overflow-hidden rounded-2xl transition-all ${
-        alert ? 'ring-1 ring-coral/35' : ''
+        isRed ? 'border-error/30 bg-error-container/25 ring-1 ring-error/25' : ''
       }`}
     >
       <div className="flex items-center gap-2 p-3.5">
@@ -94,11 +96,21 @@ function ClinicalAccordionCard({
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <h3 className="truncate text-sm font-semibold text-on-surface">
+              <h3
+                className={`truncate text-sm font-semibold ${
+                  isRed ? 'text-error' : 'text-on-surface'
+                }`}
+              >
                 {title}
               </h3>
               {typeof count === 'number' && (
-                <span className="rounded-full bg-surface-container px-2 py-0.5 text-[10px] font-semibold font-tabular text-on-surface-variant">
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold font-tabular ${
+                    isRed
+                      ? 'bg-error-container text-error'
+                      : 'bg-surface-container text-on-surface-variant'
+                  }`}
+                >
                   {count}
                 </span>
               )}
@@ -118,7 +130,11 @@ function ClinicalAccordionCard({
         <button
           type="button"
           onClick={onAction}
-          className="min-h-[36px] shrink-0 rounded-full bg-surface-container/85 px-3 py-1.5 text-[11px] font-semibold text-primary hover:bg-surface-container-high"
+          className={`min-h-[36px] shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold ${
+            isRed
+              ? 'bg-error-container/80 text-error hover:bg-error-container'
+              : 'bg-surface-container/85 text-primary hover:bg-surface-container-high'
+          }`}
         >
           {actionLabel}
         </button>
@@ -155,7 +171,6 @@ export function ClinicalSummaryPanel({
   const activeAllergies = bundle.allergies.filter(
     (a) => a.status !== 'resolvida'
   );
-  const severeAllergies = activeAllergies.filter((a) => a.severity === 'grave');
   const activeMedications = bundle.medications.filter((m) =>
     isMedicationCurrentlyInUse(m, todayStr)
   );
@@ -217,34 +232,33 @@ export function ClinicalSummaryPanel({
 
   return (
     <div className="space-y-3.5">
-      {/* Faixa compacta de Identificação Clínica + PDF (evita repetir o cabeçalho da Tela Inicial) */}
+      {/* Identificação e medidas */}
       <section
-        aria-label="Dados clínicos rápidos"
+        aria-label="Identificação e medidas"
         className="ms-glass-card rounded-2xl p-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-xs text-on-surface-variant">
-            <span className="font-semibold text-on-surface">
-              Identificação e medidas
-            </span>
-            {bundle.lastUpdatedAt && (
-              <span className="ml-2 font-tabular text-[11px]">
-                • Atualizado em {formatSafeDate(bundle.lastUpdatedAt)}
-              </span>
-            )}
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-on-surface">
+            Identificação e medidas
+          </h2>
 
           <button
             type="button"
             onClick={() => onNavigateSection('identificacao')}
-            className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-surface-container px-3 py-1 text-xs font-semibold text-on-surface hover:bg-surface-container-high"
+            className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-full bg-surface-container px-3 py-1 text-xs font-semibold text-on-surface hover:bg-surface-container-high"
           >
             <span>Editar</span>
             <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 font-tabular">
+        <div
+          className={`mt-3 grid grid-cols-2 gap-2 font-tabular ${
+            bundle.latestBloodPressure || bundle.latestHeartRate
+              ? 'sm:grid-cols-3'
+              : 'sm:grid-cols-4'
+          }`}
+        >
           <div className="rounded-xl bg-surface-container/75 px-3 py-2">
             <p className="text-[10px] uppercase tracking-wider text-on-surface-variant">
               Idade
@@ -283,34 +297,34 @@ export function ClinicalSummaryPanel({
                 : 'Não informado'}
             </p>
           </div>
+          {bundle.latestBloodPressure && (
+            <div className="rounded-xl bg-surface-container/75 px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wider text-on-surface-variant">
+                Pressão arterial
+              </p>
+              <p className="mt-0.5 text-xs font-semibold text-on-surface">
+                {`${bundle.latestBloodPressure.systolic}/${bundle.latestBloodPressure.diastolic} mmHg`}
+              </p>
+            </div>
+          )}
+          {bundle.latestHeartRate && (
+            <div className="rounded-xl bg-surface-container/75 px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wider text-on-surface-variant">
+                Freq. cardíaca
+              </p>
+              <p className="mt-0.5 text-xs font-semibold text-on-surface">
+                {`${bundle.latestHeartRate.bpm} bpm`}
+              </p>
+            </div>
+          )}
         </div>
-      </section>
 
-      {/* Destaque compacto para Alergias Graves */}
-      {severeAllergies.length > 0 && (
-        <section
-          aria-label="Alerta de alergias graves"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-coral/35 bg-tint-coral/90 px-4 py-3 shadow-soft"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <ShieldAlert
-              className="h-4 w-4 shrink-0 text-coral"
-              aria-hidden="true"
-            />
-            <p className="truncate text-xs font-semibold text-coral">
-              Alergias graves:{' '}
-              {severeAllergies.map((a) => a.substance).join(', ')}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigateSection('alergias')}
-            className="shrink-0 rounded-full bg-surface-container-lowest/90 px-3 py-1 text-[11px] font-semibold text-coral"
-          >
-            Ver todas
-          </button>
-        </section>
-      )}
+        {bundle.lastUpdatedAt && (
+          <p className="mt-2.5 text-right font-tabular text-[10px] text-on-surface-variant/80">
+            Atualizado em {formatSafeDate(bundle.lastUpdatedAt)}
+          </p>
+        )}
+      </section>
 
       {/* Categorias Clínicas Compactas e Expansíveis */}
       <div className="space-y-2.5">
@@ -319,12 +333,8 @@ export function ClinicalSummaryPanel({
           count={activeAllergies.length}
           summary={allergiesSummary}
           icon={<AlertTriangle className="h-4 w-4" aria-hidden="true" />}
-          iconBg={
-            severeAllergies.length > 0
-              ? 'bg-tint-coral text-coral'
-              : 'bg-tint-lavender text-secondary'
-          }
-          alert={severeAllergies.length > 0}
+          iconBg="bg-error-container text-error"
+          cardTone="red"
           expanded={openKey === 'alergias'}
           onToggle={() => toggleKey('alergias')}
           actionLabel="Ver todas"
@@ -362,11 +372,11 @@ export function ClinicalSummaryPanel({
         </ClinicalAccordionCard>
 
         <ClinicalAccordionCard
-          title="Diagnósticos e condições"
+          title="Diagnósticos"
           count={activeConditions.length}
           summary={conditionsSummary}
           icon={<HeartPulse className="h-4 w-4" aria-hidden="true" />}
-          iconBg="bg-tint-coral text-coral"
+          iconBg="bg-tint-lavender text-secondary"
           expanded={openKey === 'diagnosticos'}
           onToggle={() => toggleKey('diagnosticos')}
           actionLabel="Ver todos"
@@ -517,6 +527,83 @@ export function ClinicalSummaryPanel({
           </div>
         </ClinicalAccordionCard>
       </div>
+
+      {/* Documentos e carteiras (Carteira de vacinação + Plano de saúde) */}
+      <section
+        aria-label="Documentos e carteiras"
+        className="ms-glass-card space-y-2.5 rounded-2xl p-4"
+      >
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">
+          Documentos e carteiras
+        </h3>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => onNavigateSection('vacinas')}
+            className="ms-glass-subtle flex min-h-[56px] items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors hover:bg-surface-container-lowest/85"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-tint-sage text-primary">
+                <Syringe className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <p className="truncate text-xs font-semibold text-on-surface">
+                    Carteira de vacinação
+                  </p>
+                  {(bundle.vaccines?.length ?? 0) > 0 && (
+                    <span className="rounded-full bg-tint-sage px-1.5 py-0.5 font-tabular text-[10px] font-semibold text-primary">
+                      {bundle.vaccines?.length}
+                    </span>
+                  )}
+                </div>
+                <p className="truncate text-[11px] text-on-surface-variant">
+                  {bundle.vaccines && bundle.vaccines.length > 0
+                    ? `Atualizado em ${formatSafeDate(bundle.vaccines[0].updated_at)}`
+                    : 'Doses, lotes e comprovantes'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight
+              className="h-4 w-4 shrink-0 text-on-surface-variant"
+              aria-hidden="true"
+            />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigateSection('plano-saude')}
+            className="ms-glass-subtle flex min-h-[56px] items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors hover:bg-surface-container-lowest/85"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-tint-slate text-tertiary">
+                <CreditCard className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <p className="truncate text-xs font-semibold text-on-surface">
+                    Plano de saúde
+                  </p>
+                  {(bundle.healthPlans?.length ?? 0) > 0 && (
+                    <span className="rounded-full bg-tint-slate px-1.5 py-0.5 font-tabular text-[10px] font-semibold text-tertiary">
+                      {bundle.healthPlans?.length}
+                    </span>
+                  )}
+                </div>
+                <p className="truncate text-[11px] text-on-surface-variant">
+                  {bundle.healthPlans && bundle.healthPlans.length > 0
+                    ? `Atualizado em ${formatSafeDate(bundle.healthPlans[0].updated_at)}`
+                    : 'Carteirinha, QR Code e operadora'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight
+              className="h-4 w-4 shrink-0 text-on-surface-variant"
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+      </section>
 
       {/* Atalhos integrados compactos (sem duplicar grandes blocos) */}
       <div className="grid grid-cols-3 gap-2">

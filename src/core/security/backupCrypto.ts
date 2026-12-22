@@ -1,5 +1,7 @@
 const ENCRYPTED_FORMAT = 'minha-saude-encrypted-v1';
 const DEFAULT_PBKDF2_ITERATIONS = 150_000;
+export const BACKUP_PBKDF2_MIN_ITERATIONS = 10_000;
+export const BACKUP_PBKDF2_MAX_ITERATIONS = 1_000_000;
 
 export interface EncryptedBackupEnvelope {
   app: 'Minha Saude';
@@ -139,10 +141,21 @@ export async function decryptBackupPayload(
     throw new Error('Formato de backup criptografado incompatível.');
   }
 
-  const iterations =
-    typeof envelope.iterations === 'number' && envelope.iterations >= 10_000
-      ? envelope.iterations
-      : DEFAULT_PBKDF2_ITERATIONS;
+  // Ausente: envelopes antigos usam o padrão. Presente: deve estar dentro dos
+  // limites (evita travar a thread principal com valores adulterados).
+  let iterations = DEFAULT_PBKDF2_ITERATIONS;
+  if (envelope.iterations !== undefined && envelope.iterations !== null) {
+    const candidate: unknown = envelope.iterations;
+    if (
+      typeof candidate !== 'number' ||
+      !Number.isInteger(candidate) ||
+      candidate < BACKUP_PBKDF2_MIN_ITERATIONS ||
+      candidate > BACKUP_PBKDF2_MAX_ITERATIONS
+    ) {
+      throw new Error('Formato de backup criptografado incompatível.');
+    }
+    iterations = candidate;
+  }
 
   try {
     const salt = base64ToBytes(envelope.salt);

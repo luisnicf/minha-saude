@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -13,6 +14,10 @@ import {
   type BiometricAuthResult,
   type PinVerifyResult,
 } from './appLockService';
+import { createExclusiveGuard } from './accessFlow';
+import { autoLockSuppression } from './autoLockSuppression';
+import { readSecuritySnapshot } from './securityGate';
+import { decideInactivityAction, executeSafeUnlockSequence } from './unlockFlow';
 
 export interface RefreshSecurityOptions {
   preserveUnlock?: boolean;
@@ -25,9 +30,17 @@ interface AppLockContextValue {
   isLocked: boolean;
   initializing: boolean;
   loading: boolean;
+  /** Mensagem de falha ao confirmar o estado de segurança (fail-closed). */
+  securityLoadError: string | null;
+  retrySecurityLoad: () => Promise<void>;
   lockNow: () => void;
-  unlockWithPin: (pin: string) => Promise<PinVerifyResult>;
-  unlockWithBiometric: () => Promise<BiometricAuthResult>;
+  unlockWithPin: (
+    pin: string,
+    beforeUnlock?: () => Promise<void>
+  ) => Promise<PinVerifyResult>;
+  unlockWithBiometric: (
+    beforeUnlock?: () => Promise<void>
+  ) => Promise<BiometricAuthResult>;
   configurePin: (pin: string, currentPin?: string) => Promise<void>;
   disablePin: (currentPin?: string) => Promise<void>;
   toggleBiometric: (enabled: boolean) => Promise<void>;
@@ -37,19 +50,22 @@ interface AppLockContextValue {
 
 const AppLockContext = createContext<AppLockContextValue | null>(null);
 
-// Mantidos por compatibilidade com fluxos externos (File Picker / Share Sheet).
-// Com o bloqueio inteligente por sessão, transições de segundo plano já não rebloqueiam o app.
+/**
+ * Suspende o bloqueio automático por tempo limitado (token com teto de duração).
+ * Use `withAutoLockSuppressed` sempre que houver uma ação assíncrona delimitada.
+ */
 // oxlint-disable-next-line react/only-export-components
-export function suppressAutoLockTemporarily(_durationMs = 60_000): void {
-  // No-op intencional: sessão autenticada permanece ativa em segundo plano.
+export function suppressAutoLockTemporarily(durationMs = 60_000): () => void {
+  return autoLockSuppression.acquire(durationMs);
 }
 
+/** Executa a ação com supressão ativa, liberando-a em `finally` (mesmo em erro). */
 // oxlint-disable-next-line react/only-export-components
 export async function withAutoLockSuppressed<T>(
   action: () => Promise<T>,
-  _graceAfterMs = 1_500
+  graceAfterMs = 1_500
 ): Promise<T> {
-  return action();
+  return autoLockSuppression.run(action, graceAfterMs);
 }
 
 export function AppLockProvider({ children }: { children: ReactNode }) {
@@ -65,36 +81,42 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
   const [isLocked, setIsLocked] = useState<boolean>(true);
   const [initializing, setInitializing] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(true);
+  const [securityLoadError, setSecurityLoadError] = useState<string | null>(
+    null
+  );
+
+  const [unlockGuard] = useState(() => createExclusiveGuard());
+  const lastActivityAtRef = useRef<number>(0);
 
   const loadSecurityState = useCallback(
     async (options?: RefreshSecurityOptions) => {
-      try {
-        const [current, bioAvailability] = await Promise.all([
-          appLockService.getSettings(),
-          appLockService.checkBiometricAvailability(),
-        ]);
+      const snapshot = await readSecuritySnapshot(appLockService);
 
-        setBiometricAvailable(bioAvailability.available);
-        setBiometricUnavailableReason(bioAvailability.reason);
-
-        const effectiveSettings: AppLockSettings = {
-          ...current,
-          biometricEnabled:
-            current.biometricEnabled && bioAvailability.available,
-        };
-        setSettings(effectiveSettings);
-
-        if (!effectiveSettings.hasPin) {
-          setIsLocked(false);
-        } else if (!options?.preserveUnlock) {
-          setIsLocked(true);
-        }
-      } catch (error) {
-        console.error('Erro ao carregar configurações de bloqueio:', error);
-      } finally {
+      if (snapshot.status === 'error') {
+        // FAIL-CLOSED: sem confirmar o estado de segurança, nada é liberado.
+        console.error(
+          'Erro ao carregar configurações de bloqueio:',
+          snapshot.message
+        );
+        setSecurityLoadError(snapshot.message);
+        setIsLocked(true);
         setLoading(false);
         setInitializing(false);
+        return;
       }
+
+      setSecurityLoadError(null);
+      setBiometricAvailable(snapshot.biometricAvailable);
+      setBiometricUnavailableReason(snapshot.biometricUnavailableReason);
+      setSettings(snapshot.settings);
+
+      if (!snapshot.settings.hasPin) {
+        setIsLocked(false);
+      } else if (!options?.preserveUnlock) {
+        setIsLocked(true);
+      }
+      setLoading(false);
+      setInitializing(false);
     },
     []
   );
@@ -107,52 +129,170 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     [loadSecurityState]
   );
 
+  const retrySecurityLoad = useCallback(async () => {
+    setLoading(true);
+    await loadSecurityState();
+  }, [loadSecurityState]);
+
   useEffect(() => {
     void Promise.resolve().then(() => loadSecurityState());
   }, [loadSecurityState]);
 
-  // Bloqueio inteligente: alternar entre aplicativos (background/foreground/visibilitychange)
-  // NÃO rebloqueia uma sessão já autenticada enquanto o processo permanecer vivo.
-  // A autenticação volta a ser solicitada ao encerrar e reabrir o app, no bloqueio manual
-  // (lockNow) ou em invalidação explícita da sessão (ex.: troca/restauração de PIN).
-
   const lockNow = useCallback(() => {
-    if (settings.hasPin) {
+    if (settings.hasPin && !unlockGuard.isBusy()) {
       setIsLocked(true);
     }
-  }, [settings.hasPin]);
+  }, [settings.hasPin, unlockGuard]);
+
+  // Monitoramento de inatividade configurável (Web e Android), sem duplicar timers/listeners
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      !settings.hasPin ||
+      isLocked ||
+      settings.autoLockSeconds <= 0
+    ) {
+      return;
+    }
+
+    const timeoutMs = settings.autoLockSeconds * 1000;
+    lastActivityAtRef.current = Date.now();
+    let timerId: number | null = null;
+
+    const clearTimer = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+    };
+
+    // Avalia (timer ou retorno ao primeiro plano) se deve bloquear ou reagendar.
+    const evaluate = () => {
+      const now = Date.now();
+      const suppressed = autoLockSuppression.isSuppressed();
+      if (suppressed) {
+        // Operação protegida (seletor de arquivos, share, restore): conta como atividade.
+        lastActivityAtRef.current = now;
+      }
+      const decision = decideInactivityAction({
+        suppressed,
+        unlockBusy: unlockGuard.isBusy(),
+        lastActivityMs: lastActivityAtRef.current,
+        nowMs: now,
+        autoLockSeconds: settings.autoLockSeconds,
+      });
+      if (decision.action === 'lock') {
+        clearTimer();
+        setIsLocked(true);
+        return;
+      }
+      scheduleTimer(decision.delayMs);
+    };
+
+    function scheduleTimer(delayMs: number = timeoutMs) {
+      clearTimer();
+      timerId = window.setTimeout(evaluate, Math.max(0, delayMs));
+    }
+
+    const handleInteraction = () => {
+      lastActivityAtRef.current = Date.now();
+      scheduleTimer();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        evaluate();
+      }
+    };
+
+    scheduleTimer();
+
+    const events: (keyof WindowEventMap)[] = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+    ];
+    for (const evt of events) {
+      window.addEventListener(evt, handleInteraction, { passive: true });
+    }
+    // Rolagem em contêineres internos não propaga: captura na fase de captura.
+    window.addEventListener('scroll', handleInteraction, {
+      passive: true,
+      capture: true,
+    });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearTimer();
+      for (const evt of events) {
+        window.removeEventListener(evt, handleInteraction);
+      }
+      window.removeEventListener('scroll', handleInteraction, {
+        capture: true,
+      });
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [settings.hasPin, settings.autoLockSeconds, isLocked, unlockGuard]);
 
   const unlockWithPin = useCallback(
-    async (pin: string): Promise<PinVerifyResult> => {
-      const res = await appLockService.verifyPinDetailed(pin);
-      if (res.ok) {
-        setIsLocked(false);
+    async (
+      pin: string,
+      beforeUnlock?: () => Promise<void>
+    ): Promise<PinVerifyResult> => {
+      if (!unlockGuard.tryAcquire()) {
+        return { ok: false };
       }
-      return res;
+      try {
+        return await executeSafeUnlockSequence(
+          () => appLockService.verifyPinDetailed(pin),
+          beforeUnlock,
+          () => {
+            lastActivityAtRef.current = Date.now();
+            setIsLocked(false);
+          }
+        );
+      } finally {
+        unlockGuard.release();
+      }
     },
-    []
+    [unlockGuard]
   );
 
-  const unlockWithBiometric =
-    useCallback(async (): Promise<BiometricAuthResult> => {
+  const unlockWithBiometric = useCallback(
+    async (
+      beforeUnlock?: () => Promise<void>
+    ): Promise<BiometricAuthResult> => {
       if (!settings.biometricEnabled || !biometricAvailable) {
         return {
           success: false,
           message:
             biometricUnavailableReason ??
-            'Biometria indisponível neste aparelho. Use seu PIN de 6 dígitos.',
+            'Biometria indisponível neste aparelho. Use sua senha de 6 dígitos.',
         };
       }
-      const result = await appLockService.authenticateBiometric();
-      if (result.success) {
-        setIsLocked(false);
+      if (!unlockGuard.tryAcquire()) {
+        return { success: false };
       }
-      return result;
-    }, [
+      try {
+        return await executeSafeUnlockSequence(
+          () => appLockService.authenticateBiometric(),
+          beforeUnlock,
+          () => {
+            lastActivityAtRef.current = Date.now();
+            setIsLocked(false);
+          }
+        );
+      } finally {
+        unlockGuard.release();
+      }
+    },
+    [
       settings.biometricEnabled,
       biometricAvailable,
       biometricUnavailableReason,
-    ]);
+      unlockGuard,
+    ]
+  );
 
   const configurePin = useCallback(async (pin: string, currentPin?: string) => {
     await appLockService.setPin(pin, currentPin);
@@ -161,6 +301,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       ...updated,
       biometricEnabled: updated.biometricEnabled && prev.biometricEnabled,
     }));
+    lastActivityAtRef.current = Date.now();
     setIsLocked(false);
   }, []);
 
@@ -180,6 +321,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
   const updateAutoLockSeconds = useCallback(async (seconds: number) => {
     await appLockService.setAutoLockSeconds(seconds);
     const updated = await appLockService.getSettings();
+    lastActivityAtRef.current = Date.now();
     setSettings((prev) => ({
       ...updated,
       biometricEnabled: prev.biometricEnabled,
@@ -194,6 +336,8 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       isLocked,
       initializing,
       loading,
+      securityLoadError,
+      retrySecurityLoad,
       lockNow,
       unlockWithPin,
       unlockWithBiometric,
@@ -210,6 +354,8 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       isLocked,
       initializing,
       loading,
+      securityLoadError,
+      retrySecurityLoad,
       lockNow,
       unlockWithPin,
       unlockWithBiometric,

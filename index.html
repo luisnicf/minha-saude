@@ -2,13 +2,13 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
-    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="./favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16x16.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="./icon-512.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -20,13 +20,33 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('minha_saude_theme');
-          var isDark = saved === 'dark';
+          var mode = localStorage.getItem('minha_saude_theme_mode');
+          var legacy = localStorage.getItem('minha_saude_theme');
+          var effectiveMode =
+            mode === 'light' || mode === 'dark' || mode === 'system'
+              ? mode
+              : legacy === 'light' || legacy === 'dark'
+                ? legacy
+                : 'light';
+          var isDark =
+            effectiveMode === 'dark' ||
+            (effectiveMode === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
           document.documentElement.classList.toggle('dark', isDark);
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', isDark ? '#0D1311' : '#F4F7F4');
+
+          var palette = localStorage.getItem('minha_saude_palette');
+          var validPalettes = { rose: 1, purple: 1, lilac: 1, ocean: 1 };
+          if (palette && validPalettes[palette]) {
+            document.documentElement.setAttribute('data-palette', palette);
+          } else {
+            document.documentElement.removeAttribute('data-palette');
+          }
         } catch (e) {
           document.documentElement.classList.remove('dark');
+          document.documentElement.removeAttribute('data-palette');
         }
       })();
     </script>

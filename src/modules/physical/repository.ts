@@ -1,6 +1,7 @@
 import { db } from '../../core/database/connection';
 import { generateId, nowIso } from '../../shared/utils/id';
 import { profilesRepository } from '../profile/repository';
+import { assertRecordOwnedByProfile } from '../../shared/utils/profileScope';
 import type {
   BloodPressureEntry,
   HeartRateEntry,
@@ -62,10 +63,11 @@ export const physicalRepository = {
     return rows.map(mapWeight);
   },
 
-  async getWeightById(id: string): Promise<WeightEntry | null> {
+  async getWeightById(id: string, profileId?: string): Promise<WeightEntry | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<RawWeightRow>(
-      'SELECT * FROM weight_entries WHERE id = ? AND deleted_at IS NULL;',
-      [id]
+      'SELECT * FROM weight_entries WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [id, activeProfileId]
     );
     return rows[0] ? mapWeight(rows[0]) : null;
   },
@@ -127,8 +129,11 @@ export const physicalRepository = {
       other_measurements?: OtherMeasurements;
       recorded_at: string;
       notes?: string;
-    }
+    },
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('weight_entries', id, activeProfileId);
     const extra = data.other_measurements ?? {};
     const hasExtra =
       extra.hip_cm !== undefined ||
@@ -144,7 +149,7 @@ export const physicalRepository = {
         recorded_at = ?,
         notes = ?,
         updated_at = ?
-      WHERE id = ?;`,
+      WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
         data.weight_kg,
         data.waist_cm ?? null,
@@ -153,15 +158,18 @@ export const physicalRepository = {
         data.notes?.trim() || null,
         nowIso(),
         id,
+        activeProfileId,
       ]
     );
   },
 
-  async deleteWeight(id: string): Promise<void> {
+  async deleteWeight(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('weight_entries', id, activeProfileId);
     const now = nowIso();
     await db.run(
-      'UPDATE weight_entries SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE weight_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [now, now, id, activeProfileId]
     );
   },
 
@@ -175,10 +183,11 @@ export const physicalRepository = {
     return rows.map(mapBp);
   },
 
-  async getBloodPressureById(id: string): Promise<BloodPressureEntry | null> {
+  async getBloodPressureById(id: string, profileId?: string): Promise<BloodPressureEntry | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<BloodPressureEntry>(
-      'SELECT * FROM blood_pressure_entries WHERE id = ? AND deleted_at IS NULL;',
-      [id]
+      'SELECT * FROM blood_pressure_entries WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [id, activeProfileId]
     );
     return rows[0] ? mapBp(rows[0]) : null;
   },
@@ -229,8 +238,11 @@ export const physicalRepository = {
       diastolic: number;
       recorded_at: string;
       notes?: string;
-    }
+    },
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('blood_pressure_entries', id, activeProfileId);
     await db.run(
       `UPDATE blood_pressure_entries SET
         systolic = ?,
@@ -238,7 +250,7 @@ export const physicalRepository = {
         recorded_at = ?,
         notes = ?,
         updated_at = ?
-      WHERE id = ?;`,
+      WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
         data.systolic,
         data.diastolic,
@@ -246,15 +258,18 @@ export const physicalRepository = {
         data.notes?.trim() || null,
         nowIso(),
         id,
+        activeProfileId,
       ]
     );
   },
 
-  async deleteBloodPressure(id: string): Promise<void> {
+  async deleteBloodPressure(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('blood_pressure_entries', id, activeProfileId);
     const now = nowIso();
     await db.run(
-      'UPDATE blood_pressure_entries SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE blood_pressure_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [now, now, id, activeProfileId]
     );
   },
 
@@ -268,10 +283,11 @@ export const physicalRepository = {
     return rows.map(mapHr);
   },
 
-  async getHeartRateById(id: string): Promise<HeartRateEntry | null> {
+  async getHeartRateById(id: string, profileId?: string): Promise<HeartRateEntry | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<HeartRateEntry>(
-      'SELECT * FROM heart_rate_entries WHERE id = ? AND deleted_at IS NULL;',
-      [id]
+      'SELECT * FROM heart_rate_entries WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [id, activeProfileId]
     );
     return rows[0] ? mapHr(rows[0]) : null;
   },
@@ -318,24 +334,29 @@ export const physicalRepository = {
       bpm: number;
       recorded_at: string;
       notes?: string;
-    }
+    },
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('heart_rate_entries', id, activeProfileId);
     await db.run(
       `UPDATE heart_rate_entries SET
         bpm = ?,
         recorded_at = ?,
         notes = ?,
         updated_at = ?
-      WHERE id = ?;`,
-      [data.bpm, data.recorded_at, data.notes?.trim() || null, nowIso(), id]
+      WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
+      [data.bpm, data.recorded_at, data.notes?.trim() || null, nowIso(), id, activeProfileId]
     );
   },
 
-  async deleteHeartRate(id: string): Promise<void> {
+  async deleteHeartRate(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('heart_rate_entries', id, activeProfileId);
     const now = nowIso();
     await db.run(
-      'UPDATE heart_rate_entries SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE heart_rate_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [now, now, id, activeProfileId]
     );
   },
 };

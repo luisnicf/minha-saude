@@ -259,6 +259,137 @@
     --ms-focus-ring: #7FD3AE;
   }
 
+  /* =====================================================================
+     PALETAS DE CORES PERSONALIZADAS (Claro e Escuro com contraste WCAG)
+     ===================================================================== */
+  :root[data-palette='rose'] {
+    --ms-primary: #9D2D56;
+    --ms-primary-rgb: 157 45 86;
+    --ms-primary-container: #B8406B;
+    --ms-primary-container-rgb: 184 64 107;
+    --ms-sage-tint: #FBE6EE;
+    --ms-sage-tint-rgb: 251 230 238;
+    --ms-focus-ring: #9D2D56;
+    --ms-glass-border: rgba(157, 45, 86, 0.13);
+    --ms-canvas-gradient:
+      radial-gradient(circle at 14% 8%, rgba(184, 64, 107, 0.10), transparent 44%),
+      radial-gradient(circle at 86% 14%, rgba(128, 92, 150, 0.08), transparent 40%),
+      linear-gradient(180deg, #FAF4F6 0%, #FDF9FB 52%, #F6EFF2 100%);
+  }
+
+  .dark[data-palette='rose'] {
+    --ms-primary: #F59BB9;
+    --ms-primary-rgb: 245 155 185;
+    --ms-on-primary: #3D0A1D;
+    --ms-on-primary-rgb: 61 10 29;
+    --ms-primary-container: #8A254B;
+    --ms-primary-container-rgb: 138 37 75;
+    --ms-sage-tint: #3A1927;
+    --ms-sage-tint-rgb: 58 25 39;
+    --ms-focus-ring: #F59BB9;
+    --ms-glass-border: rgba(245, 155, 185, 0.15);
+    --ms-canvas-gradient:
+      radial-gradient(circle at 16% 8%, rgba(184, 64, 107, 0.16), transparent 44%),
+      radial-gradient(circle at 86% 16%, rgba(120, 82, 145, 0.11), transparent 40%),
+      linear-gradient(180deg, #130E11 0%, #171014 55%, #110B0E 100%);
+  }
+
+  :root[data-palette='purple'] {
+    --ms-primary: #5B378C;
+    --ms-primary-rgb: 91 55 140;
+    --ms-primary-container: #724CA6;
+    --ms-primary-container-rgb: 114 76 166;
+    --ms-sage-tint: #EFE6FB;
+    --ms-sage-tint-rgb: 239 230 251;
+    --ms-focus-ring: #5B378C;
+    --ms-glass-border: rgba(91, 55, 140, 0.13);
+    --ms-canvas-gradient:
+      radial-gradient(circle at 14% 8%, rgba(114, 76, 166, 0.11), transparent 44%),
+      radial-gradient(circle at 86% 14%, rgba(92, 128, 150, 0.08), transparent 40%),
+      linear-gradient(180deg, #F6F4FA 0%, #FAF8FD 52%, #F1EEF7 100%);
+  }
+
+  .dark[data-palette='purple'] {
+    --ms-primary: #CBB2F6;
+    --ms-primary-rgb: 203 178 246;
+    --ms-on-primary: #261147;
+    --ms-on-primary-rgb: 38 17 71;
+    --ms-primary-container: #563288;
+    --ms-primary-container-rgb: 86 50 136;
+    --ms-sage-tint: #281C3E;
+    --ms-sage-tint-rgb: 40 28 62;
+    --ms-focus-ring: #CBB2F6;
+    --ms-glass-border: rgba(203, 178, 246, 0.15);
+    --ms-canvas-gradient:
+      radial-gradient(circle at 16% 8%, rgba(114, 76, 166, 0.17), transparent 44%),
+      radial-gradient(circle at 86% 16%, rgba(82, 128, 156, 0.10), transparent 40%),
+      linear-gradient(180deg, #100E16 0%, #14111B 55%, #0D0B12 100%);
+  }
+
+  :root[data-palette='lilac'] {
+    --ms-primary: #625496;
+    --ms-primary-rgb: 98 84 150;
+    --ms-primary-container: #7869B0;
+    --ms-primary-container-rgb: 120 105 176;
+    --ms-sage-tint: #ECE8FA;
+    --ms-sage-tint-rgb: 236 232 250;
+    --ms-focus-ring: #625496;
+    --ms-glass-border: rgba(98, 84, 150, 0.13);
+    --ms-canvas-gradient:
+      radial-gradient(circle at 14% 8%, rgba(120, 105, 176, 0.10), transparent 44%),
+      radial-gradient(circle at 86% 14%, rgba(92, 128, 150, 0.08), transparent 40%),
+      linear-gradient(180deg, #F6F5FB 0%, #FAF9FD 52%, #F1EFF8 100%);
+  }
+
+  .dark[data-palette='lilac'] {
+    --ms-primary: #C8BFF8;
+    --ms-primary-rgb: 200 191 248;
+    --ms-on-primary: #251E4A;
+    --ms-on-primary-rgb: 37 30 74;
+    --ms-primary-container: #4E427C;
+    --ms-primary-container-rgb: 78 66 124;
+    --ms-sage-tint: #25213D;
+    --ms-sage-tint-rgb: 37 33 61;
+    --ms-focus-ring: #C8BFF8;
+    --ms-glass-border: rgba(200, 191, 248, 0.15);
+    --ms-canvas-gradient:
+      radial-gradient(circle at 16% 8%, rgba(120, 105, 176, 0.16), transparent 44%),
+      radial-gradient(circle at 86% 16%, rgba(82, 128, 156, 0.10), transparent 40%),
+      linear-gradient(180deg, #100F17 0%, #14131D 55%, #0D0C13 100%);
+  }
+
+  :root[data-palette='ocean'] {
+    --ms-primary: #1D556E;
+    --ms-primary-rgb: 29 85 110;
+    --ms-primary-container: #2C6F8C;
+    --ms-primary-container-rgb: 44 111 140;
+    --ms-sage-tint: #E0EFF6;
+    --ms-sage-tint-rgb: 224 239 246;
+    --ms-focus-ring: #1D556E;
+    --ms-glass-border: rgba(29, 85, 110, 0.13);
+    --ms-canvas-gradient:
+      radial-gradient(circle at 14% 8%, rgba(44, 111, 140, 0.11), transparent 44%),
+      radial-gradient(circle at 86% 14%, rgba(31, 91, 66, 0.08), transparent 40%),
+      linear-gradient(180deg, #F2F7FA 0%, #F7FAFC 52%, #EEF4F7 100%);
+  }
+
+  .dark[data-palette='ocean'] {
+    --ms-primary: #8CC9E6;
+    --ms-primary-rgb: 140 201 230;
+    --ms-on-primary: #0A2736;
+    --ms-on-primary-rgb: 10 39 54;
+    --ms-primary-container: #235870;
+    --ms-primary-container-rgb: 35 88 112;
+    --ms-sage-tint: #162B36;
+    --ms-sage-tint-rgb: 22 43 54;
+    --ms-focus-ring: #8CC9E6;
+    --ms-glass-border: rgba(140, 201, 230, 0.15);
+    --ms-canvas-gradient:
+      radial-gradient(circle at 16% 8%, rgba(44, 111, 140, 0.16), transparent 44%),
+      radial-gradient(circle at 86% 16%, rgba(45, 117, 86, 0.10), transparent 40%),
+      linear-gradient(180deg, #0C1216 0%, #10171C 55%, #0A0F13 100%);
+  }
+
   html {
     font-family: 'Instrument Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     -webkit-tap-highlight-color: transparent;

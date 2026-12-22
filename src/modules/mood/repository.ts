@@ -1,6 +1,7 @@
 import { db } from '../../core/database/connection';
 import { generateId, nowIso } from '../../shared/utils/id';
 import { profilesRepository } from '../profile/repository';
+import { assertRecordOwnedByProfile } from '../../shared/utils/profileScope';
 import type { MoodEntry, MoodLevel, ThoughtSpeed } from './types';
 
 type RawMoodRow = Omit<MoodEntry, 'tagsList'>;
@@ -53,10 +54,11 @@ export const moodRepository = {
     return rows.map(mapRow);
   },
 
-  async getById(id: string): Promise<MoodEntry | null> {
+  async getById(id: string, profileId?: string): Promise<MoodEntry | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<RawMoodRow>(
-      'SELECT * FROM mood_entries WHERE id = ? AND deleted_at IS NULL;',
-      [id]
+      'SELECT * FROM mood_entries WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [id, activeProfileId]
     );
     return rows[0] ? mapRow(rows[0]) : null;
   },
@@ -143,8 +145,11 @@ export const moodRepository = {
       events?: string;
       notes?: string;
       tags: string[];
-    }
+    },
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('mood_entries', id, activeProfileId);
     const tagsJson = data.tags.length > 0 ? JSON.stringify(data.tags) : null;
     await db.run(
       `UPDATE mood_entries SET
@@ -159,7 +164,7 @@ export const moodRepository = {
         notes = ?,
         tags = ?,
         updated_at = ?
-      WHERE id = ?;`,
+      WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
         data.recorded_at,
         data.mood,
@@ -173,15 +178,18 @@ export const moodRepository = {
         tagsJson,
         nowIso(),
         id,
+        activeProfileId,
       ]
     );
   },
 
-  async delete(id: string): Promise<void> {
+  async delete(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('mood_entries', id, activeProfileId);
     const now = nowIso();
     await db.run(
-      'UPDATE mood_entries SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE mood_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [now, now, id, activeProfileId]
     );
   },
 };

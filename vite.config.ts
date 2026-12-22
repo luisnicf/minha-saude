@@ -64,8 +64,21 @@ self.addEventListener('install', (event) => {
         const urls = PRECACHE_PATHS.map((p) => new URL(p, self.registration.scope).toString());
         return cache.addAll(urls);
       })
-      .then(() => self.skipWaiting())
+      .then(() => {
+        // Ativa imediatamente apenas na primeira instalação; em atualizações,
+        // aguarda confirmação controlada para não interromper gravações em andamento.
+        if (!self.registration.active) {
+          return self.skipWaiting();
+        }
+        return undefined;
+      })
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    void self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -156,6 +169,34 @@ function githubPagesSpaFallbackPlugin(): Plugin {
   };
 }
 
+export function resolveVendorChunkName(id: string): string | undefined {
+  const normalized = id.replace(/\\/g, '/');
+  if (!normalized.includes('/node_modules/')) return undefined;
+  if (
+    normalized.includes('/node_modules/react/') ||
+    normalized.includes('/node_modules/react-dom/') ||
+    normalized.includes('/node_modules/scheduler/')
+  ) {
+    return 'vendor-react';
+  }
+  if (
+    normalized.includes('/node_modules/react-router/') ||
+    normalized.includes('/node_modules/react-router-dom/')
+  ) {
+    return 'vendor-router';
+  }
+  if (normalized.includes('/node_modules/date-fns/')) {
+    return 'vendor-dates';
+  }
+  if (normalized.includes('/node_modules/lucide-react/')) {
+    return 'vendor-icons';
+  }
+  if (normalized.includes('/node_modules/sql.js/')) {
+    return 'vendor-sql';
+  }
+  return undefined;
+}
+
 export default defineConfig(({ mode }) => {
   const isGitHubPages =
     mode === 'github-pages' || process.env.DEPLOY_TARGET === 'github-pages';
@@ -168,6 +209,41 @@ export default defineConfig(({ mode }) => {
       offlineServiceWorkerPlugin(),
       ...(isGitHubPages ? [githubPagesSpaFallbackPlugin()] : []),
     ],
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-router',
+                test: /node_modules[\\/]react-router(-dom)?[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-dates',
+                test: /node_modules[\\/]date-fns[\\/]/,
+                priority: 20,
+              },
+              {
+                name: 'vendor-icons',
+                test: /node_modules[\\/]lucide-react[\\/]/,
+                priority: 15,
+              },
+              {
+                name: 'vendor-sql',
+                test: /node_modules[\\/]sql\.js[\\/]/,
+                priority: 10,
+              },
+            ],
+          },
+        },
+      },
+    },
     base,
   };
 });

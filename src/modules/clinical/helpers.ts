@@ -1,4 +1,5 @@
 import type { AppointmentWithDetails } from '../appointments/types';
+import type { VaccineRecord } from './documentsRepository';
 import {
   classifyMedicationClinicalGroup,
   getLocalTodayIsoDate,
@@ -91,4 +92,27 @@ export function getResolvedClinicalConditions(
   return conditions.filter(
     (c) => !c.deleted_at && !c.archived_at && c.status === 'resolvida'
   );
+}
+
+/**
+ * Retorna a próxima dose de vacinação prevista (next_dose_date >= todayStr),
+ * priorizando a data mais próxima e ignorando registros excluídos logicamente.
+ */
+export function getNextScheduledVaccineDose(
+  vaccines: VaccineRecord[],
+  todayStr: string = getLocalTodayIsoDate()
+): VaccineRecord | null {
+  const upcoming = vaccines
+    .filter((v) => {
+      if (v.deleted_at) return false;
+      const nextDate = v.next_dose_date?.trim().slice(0, 10);
+      return Boolean(nextDate && nextDate >= todayStr);
+    })
+    .sort((a, b) => {
+      const da = a.next_dose_date!.trim().slice(0, 10);
+      const db = b.next_dose_date!.trim().slice(0, 10);
+      return da.localeCompare(db) || a.name.localeCompare(b.name);
+    });
+
+  return upcoming[0] ?? null;
 }

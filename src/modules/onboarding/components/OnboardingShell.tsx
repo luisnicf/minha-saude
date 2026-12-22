@@ -53,10 +53,28 @@ export function OnboardingCanvas({
 }
 
 interface BrandWordmarkProps {
-  variant?: 'hero' | 'compact';
+  variant?: 'hero' | 'compact' | 'header';
 }
 
 export function BrandWordmark({ variant = 'hero' }: BrandWordmarkProps) {
+  if (variant === 'header') {
+    return (
+      <div
+        className="inline-flex select-none flex-col items-start gap-0.5"
+        aria-label="Minha Saúde"
+      >
+        <span className="font-display text-lg leading-tight tracking-tight text-[#083D2D] dark:text-[#5DC593] sm:text-xl">
+          <span className="font-semibold">Minha</span>{' '}
+          <span className="font-medium text-[#0E6B4E] dark:text-[#A3E4C5]">Saúde</span>
+        </span>
+        <span
+          aria-hidden="true"
+          className="w-8 border-t-2 border-[#C8A45D]"
+        />
+      </div>
+    );
+  }
+
   if (variant === 'compact') {
     return (
       <div

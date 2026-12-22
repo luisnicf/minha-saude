@@ -7,6 +7,12 @@ import { nativeFileService } from '../../core/storage/nativeFileService';
 import { useProfile } from '../profile/ProfileProvider';
 import { appointmentsRepository } from '../appointments/repository';
 import type { AppointmentWithDetails } from '../appointments/types';
+import {
+  documentsRepository,
+  type HealthPlanRecord,
+  type VaccineRecord,
+} from '../clinical/documentsRepository';
+import { getLocalTodayIsoDate } from '../clinical/helpers';
 import { medicationsRepository } from '../medications/repository';
 import type { Medication } from '../medications/types';
 import { examsRepository } from '../exams/repository';
@@ -23,6 +29,15 @@ import type {
   HeartRateEntry,
   WeightEntry,
 } from '../physical/types';
+import {
+  FLOW_INTENSITY_LABELS,
+  menstrualRepository,
+  type MenstrualCycleRecord,
+} from '../specialized/menstrualRepository';
+import {
+  specializedRepository,
+  type SpecializedRecord,
+} from '../specialized/specializedRepository';
 
 function formatDecimalPt(val: number): string {
   return val.toFixed(1).replace('.', ',');
@@ -47,7 +62,7 @@ function sanitizePdfText(text: string): string {
 }
 
 export function ConsultationSummaryPage() {
-  const { activeProfile, activeProfileId } = useProfile();
+  const { activeProfile, activeProfileId, modules } = useProfile();
   const isNative = nativeFileService.isNative();
 
   const [loading, setLoading] = useState(true);
@@ -67,6 +82,14 @@ export function ConsultationSummaryPage() {
   );
   const [heartRates, setHeartRates] = useState<HeartRateEntry[]>([]);
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [vaccines, setVaccines] = useState<VaccineRecord[]>([]);
+  const [healthPlans, setHealthPlans] = useState<HealthPlanRecord[]>([]);
+  const [menstrualCycles, setMenstrualCycles] = useState<MenstrualCycleRecord[]>(
+    []
+  );
+  const [specializedRecords, setSpecializedRecords] = useState<
+    SpecializedRecord[]
+  >([]);
   const [issueDateLabel] = useState(() =>
     format(new Date(), "dd 'de' MMMM 'de' yyyy", { locale: ptBR })
   );
@@ -84,6 +107,10 @@ export function ConsultationSummaryPage() {
         bpList,
         hrList,
         journalList,
+        vaccineList,
+        planList,
+        cycleList,
+        specList,
       ] = await Promise.all([
         appointmentsRepository.listAppointments(activeProfileId),
         medicationsRepository.listMedications(activeProfileId),
@@ -94,6 +121,10 @@ export function ConsultationSummaryPage() {
         physicalRepository.listBloodPressures(activeProfileId),
         physicalRepository.listHeartRates(activeProfileId),
         journalRepository.listEntries(activeProfileId),
+        documentsRepository.listVaccines(activeProfileId),
+        documentsRepository.listHealthPlans(activeProfileId),
+        menstrualRepository.listCycles(activeProfileId),
+        specializedRepository.listAllRecordsForProfile(activeProfileId),
       ]);
 
       const cutoff = Date.now() - daysRange * 24 * 60 * 60 * 1000;
@@ -119,6 +150,10 @@ export function ConsultationSummaryPage() {
           .filter((j) => new Date(j.recorded_at).getTime() >= cutoff)
           .slice(0, 8)
       );
+      setVaccines(vaccineList);
+      setHealthPlans(planList);
+      setMenstrualCycles(cycleList.slice(0, 6));
+      setSpecializedRecords(specList.slice(0, 10));
     } catch (error) {
       console.error('Erro ao carregar resumo para consulta:', error);
     } finally {
@@ -628,6 +663,138 @@ export function ConsultationSummaryPage() {
               </ul>
             )}
           </section>
+
+          {vaccines.length > 0 && (
+            <section className="rounded-xl bg-surface-container-low p-4 shadow-soft">
+              <h2 className="text-sm font-semibold text-on-surface">
+                Carteira de vacinação ({vaccines.length})
+              </h2>
+              {(() => {
+                const todayStr = getLocalTodayIsoDate();
+                const upcoming = vaccines
+                  .filter(
+                    (v) =>
+                      v.next_dose_date &&
+                      v.next_dose_date.slice(0, 10) >= todayStr
+                  )
+                  .sort((a, b) =>
+                    a.next_dose_date!.localeCompare(b.next_dose_date!)
+                  );
+                return upcoming.length > 0 ? (
+                  <p className="mt-1.5 text-xs font-semibold text-primary font-tabular">
+                    Próximas doses:{' '}
+                    {upcoming
+                      .map(
+                        (u) =>
+                          `${u.name} (${formatSafeDate(u.next_dose_date!, 'dd/MM/yyyy')})`
+                      )
+                      .join(' • ')}
+                  </p>
+                ) : null;
+              })()}
+              <ul className="mt-2.5 space-y-1.5 text-xs text-on-surface-variant">
+                {vaccines.slice(0, 8).map((v) => (
+                  <li key={v.id}>
+                    <span className="font-tabular font-semibold text-on-surface">
+                      {formatSafeDate(v.applied_at, 'dd/MM/yyyy')}
+                    </span>{' '}
+                    • <strong className="text-on-surface">{v.name}</strong>
+                    {v.dose_number
+                      ? ` (Dose ${v.dose_number}${v.total_doses ? `/${v.total_doses}` : ''})`
+                      : ''}
+                    {v.manufacturer ? ` • ${v.manufacturer}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {healthPlans.length > 0 && (
+            <section className="rounded-xl bg-surface-container-low p-4 shadow-soft">
+              <h2 className="text-sm font-semibold text-on-surface">
+                Plano de saúde ({healthPlans.length})
+              </h2>
+              <ul className="mt-2.5 space-y-1.5 text-xs text-on-surface-variant">
+                {healthPlans.map((plan) => (
+                  <li key={plan.id}>
+                    <strong className="text-on-surface">
+                      {plan.operator_name}
+                    </strong>
+                    {plan.plan_type ? ` (${plan.plan_type})` : ''} • Matrícula:{' '}
+                    <span className="font-tabular font-semibold text-on-surface">
+                      {plan.membership_number}
+                    </span>
+                    {plan.support_phone ? ` • Tel.: ${plan.support_phone}` : ''}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {menstrualCycles.length > 0 &&
+            modules.some(
+              (m) =>
+                (m.module_key === 'saude_mulher' ||
+                  m.module_key === 'saude_feminina_masculina') &&
+                m.enabled
+            ) && (
+              <section className="rounded-xl bg-surface-container-low p-4 shadow-soft">
+                <h2 className="text-sm font-semibold text-on-surface">
+                  Histórico menstrual registrado ({menstrualCycles.length})
+                </h2>
+                <ul className="mt-2.5 space-y-1.5 text-xs text-on-surface-variant">
+                  {menstrualCycles.map((c) => (
+                    <li key={c.id}>
+                      <span className="font-tabular font-semibold text-on-surface">
+                        {formatSafeDate(c.start_date, 'dd/MM/yyyy')}
+                        {c.end_date
+                          ? ` a ${formatSafeDate(c.end_date, 'dd/MM/yyyy')}`
+                          : ''}
+                      </span>
+                      {c.flow_intensity
+                        ? ` • Fluxo ${FLOW_INTENSITY_LABELS[c.flow_intensity].toLowerCase()}`
+                        : ''}
+                      {c.notes ? ` • ${c.notes}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+          {(() => {
+            const enabledKeys = new Set(
+              modules.filter((m) => m.enabled).map((m) => m.module_key)
+            );
+            const activeSpec = specializedRecords.filter((r) =>
+              enabledKeys.has(r.module_key)
+            );
+            if (activeSpec.length === 0) return null;
+            const modNames: Record<string, string> = {
+              saude_mulher: 'Saúde da Mulher',
+              saude_homem: 'Saúde do Homem',
+              saude_infantil: 'Saúde da Criança',
+              saude_idoso: 'Saúde do Idoso',
+            };
+            return (
+              <section className="rounded-xl bg-surface-container-low p-4 shadow-soft">
+                <h2 className="text-sm font-semibold text-on-surface">
+                  Acompanhamento especializado ({activeSpec.length})
+                </h2>
+                <ul className="mt-2.5 space-y-1.5 text-xs text-on-surface-variant">
+                  {activeSpec.map((rec) => (
+                    <li key={rec.id}>
+                      <span className="font-tabular font-semibold text-on-surface">
+                        {formatSafeDate(rec.recorded_at, 'dd/MM/yyyy')}
+                      </span>{' '}
+                      • [{modNames[rec.module_key] ?? rec.module_key}]{' '}
+                      <strong className="text-on-surface">{rec.title}</strong>
+                      {rec.value_primary ? ` — ${rec.value_primary}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })()}
 
           <p className="rounded-xl bg-surface-container p-3.5 text-xs leading-relaxed text-on-surface-variant">
             Documento gerado localmente para apoio à organização pessoal e

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useProfile } from '../profile/ProfileProvider';
 import { format } from 'date-fns';
 import { ArrowLeft, Save } from 'lucide-react';
 import { moodRepository } from './repository';
@@ -32,6 +33,7 @@ function parseTagsInput(raw: string): string[] {
 export function MoodFormPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { activeProfileId } = useProfile();
   const isEditing = Boolean(id);
 
   const [recordedAt, setRecordedAt] = useState<string>(() =>
@@ -56,7 +58,7 @@ export function MoodFormPage() {
     if (!id) return;
     setLoading(true);
     try {
-      const existing = await moodRepository.getById(id);
+      const existing = await moodRepository.getById(id, activeProfileId);
       if (!existing) {
         setNotFound(true);
         setErrorMessage('Registro de humor não encontrado.');
@@ -78,7 +80,7 @@ export function MoodFormPage() {
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id, activeProfileId]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadEntry());
@@ -110,9 +112,9 @@ export function MoodFormPage() {
       };
 
       if (isEditing && id) {
-        await moodRepository.update(id, payload);
+        await moodRepository.update(id, payload, activeProfileId);
       } else {
-        await moodRepository.create(payload);
+        await moodRepository.create({ ...payload, profile_id: activeProfileId });
       }
 
       navigate('/humor', { replace: true });

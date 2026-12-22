@@ -418,8 +418,8 @@ describe('Reestruturação — Prontuário Pessoal Individualizado, Migração v
     });
 
     // Não permite redefinir ou limpar PIN sem o PIN atual
-    await expect(appLockService.setPin('999888')).rejects.toThrow(/PIN atual/i);
-    await expect(appLockService.clearPin()).rejects.toThrow(/PIN atual/i);
+    await expect(appLockService.setPin('999888')).rejects.toThrow(/senha atual/i);
+    await expect(appLockService.clearPin()).rejects.toThrow(/senha atual/i);
 
     // Simula dado sensível adicional bloqueado no dispositivo que NÃO estava no backup
     await clinicalRepository.createCondition({

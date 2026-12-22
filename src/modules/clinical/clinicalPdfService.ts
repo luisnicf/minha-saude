@@ -34,6 +34,10 @@ export interface ClinicalPdfSectionOptions {
   medicalHistory: boolean;
   familyHistory: boolean;
   clinicalNotes: boolean;
+  vaccines?: boolean;
+  healthPlans?: boolean;
+  menstrualCycles?: boolean;
+  specializedRecords?: boolean;
 }
 
 export const DEFAULT_CLINICAL_PDF_SECTIONS: ClinicalPdfSectionOptions = {
@@ -45,6 +49,10 @@ export const DEFAULT_CLINICAL_PDF_SECTIONS: ClinicalPdfSectionOptions = {
   medicalHistory: true,
   familyHistory: true,
   clinicalNotes: true,
+  vaccines: true,
+  healthPlans: true,
+  menstrualCycles: true,
+  specializedRecords: true,
 };
 
 export interface GeneratedClinicalPdf {
@@ -612,6 +620,195 @@ export async function generateClinicalSummaryPdfBlob(
         }
         addParagraph(note.content, { indent: 4, fontSize: 9, spaceAfter: 1.5 });
       }
+    }
+  }
+
+  // --- 8. CARTEIRA DE VACINAÇÃO (somente quando houver registros) ---
+  const vaccinesList = (bundle.vaccines ?? []).filter((v) => !v.deleted_at);
+  if (sections.vaccines !== false && vaccinesList.length > 0) {
+    addSectionHeader(`8. Carteira de Vacinação (${vaccinesList.length})`);
+
+    const upcomingDoses = vaccinesList
+      .filter((v) => {
+        const d = v.next_dose_date?.trim().slice(0, 10);
+        return Boolean(d && d >= todayStr);
+      })
+      .sort((a, b) =>
+        a.next_dose_date!.slice(0, 10).localeCompare(b.next_dose_date!.slice(0, 10))
+      );
+
+    if (upcomingDoses.length > 0) {
+      addParagraph('Próximas doses previstas:', {
+        bold: true,
+        indent: 1,
+        fontSize: 9,
+        color: [31, 91, 66],
+      });
+      for (const up of upcomingDoses) {
+        const nextLabel = formatDateBr(up.next_dose_date) ?? up.next_dose_date;
+        addParagraph(`- ${up.name}: prevista para ${nextLabel}`, {
+          indent: 3,
+          fontSize: 8.8,
+        });
+      }
+      y += 1;
+    }
+
+    for (const vac of vaccinesList.slice(0, 20)) {
+      const doseInfo =
+        vac.dose_number && vac.total_doses
+          ? `Dose ${vac.dose_number}/${vac.total_doses}`
+          : vac.dose_number
+            ? `Dose ${vac.dose_number}`
+            : null;
+      const appliedLabel = formatDateBr(vac.applied_at) ?? vac.applied_at;
+      const metaParts = [
+        appliedLabel ? `Aplicada em ${appliedLabel}` : null,
+        doseInfo,
+        vac.manufacturer ? `Lab.: ${vac.manufacturer}` : null,
+        vac.lot_number ? `Lote: ${vac.lot_number}` : null,
+        vac.location_name ? `Local: ${vac.location_name}` : null,
+      ].filter(Boolean);
+
+      addParagraph(`- ${vac.name}`, { bold: true, indent: 1 });
+      if (metaParts.length > 0) {
+        addParagraph(metaParts.join(' | '), {
+          indent: 4,
+          fontSize: 8.6,
+          color: [74, 79, 73],
+        });
+      }
+      if (vac.notes) {
+        addParagraph(`Observações: ${vac.notes}`, {
+          indent: 4,
+          fontSize: 8.5,
+          color: [74, 79, 73],
+        });
+      }
+      y += 0.8;
+    }
+  }
+
+  // --- 9. PLANO DE SAÚDE (somente quando houver registros) ---
+  const plansList = (bundle.healthPlans ?? []).filter((p) => !p.deleted_at);
+  if (sections.healthPlans !== false && plansList.length > 0) {
+    addSectionHeader(`9. Plano de Saúde (${plansList.length})`);
+
+    for (const plan of plansList) {
+      addParagraph(
+        `- ${plan.operator_name}${plan.plan_type ? ` (${plan.plan_type})` : ''}`,
+        { bold: true, indent: 1 }
+      );
+      const details = [
+        `Matrícula: ${plan.membership_number}`,
+        plan.holder_name ? `Titular: ${plan.holder_name}` : null,
+        plan.dependents ? `Dependentes: ${plan.dependents}` : null,
+        plan.valid_until
+          ? `Validade: ${formatDateBr(plan.valid_until) ?? plan.valid_until}`
+          : null,
+        plan.support_phone ? `Atendimento: ${plan.support_phone}` : null,
+      ].filter(Boolean);
+      addParagraph(details.join(' | '), {
+        indent: 4,
+        fontSize: 8.6,
+        color: [74, 79, 73],
+      });
+      if (plan.notes) {
+        addParagraph(`Observações: ${plan.notes}`, {
+          indent: 4,
+          fontSize: 8.5,
+          color: [74, 79, 73],
+        });
+      }
+      y += 0.8;
+    }
+  }
+
+  // --- 10. CICLOS MENSTRUAIS (somente se módulo ativo e houver registros) ---
+  const enabledSet = bundle.enabledModuleKeys
+    ? new Set(bundle.enabledModuleKeys)
+    : null;
+  const womenModuleActive =
+    !enabledSet ||
+    enabledSet.has('saude_mulher') ||
+    enabledSet.has('saude_feminina_masculina');
+  const cyclesList = (bundle.menstrualCycles ?? []).filter((c) => !c.deleted_at);
+  if (
+    sections.menstrualCycles !== false &&
+    womenModuleActive &&
+    cyclesList.length > 0
+  ) {
+    addSectionHeader(
+      `10. Histórico Menstrual (últimos ${Math.min(cyclesList.length, 6)} ciclos)`
+    );
+    for (const cycle of cyclesList.slice(0, 6)) {
+      const startBr = formatDateBr(cycle.start_date) ?? cycle.start_date;
+      const endBr = cycle.end_date
+        ? formatDateBr(cycle.end_date) ?? cycle.end_date
+        : null;
+      const details = [
+        endBr ? `${startBr} a ${endBr}` : `Início em ${startBr}`,
+        cycle.flow_intensity ? `Fluxo: ${cycle.flow_intensity}` : null,
+        cycle.cramps_level ? `Cólicas: ${cycle.cramps_level}` : null,
+      ].filter(Boolean);
+      addParagraph(`- ${details.join(' | ')}`, { bold: true, indent: 1 });
+      const symptoms = [
+        ...cycle.physical_symptoms,
+        ...cycle.emotional_symptoms,
+      ];
+      if (symptoms.length > 0) {
+        addParagraph(`Sintomas: ${symptoms.join(', ')}`, {
+          indent: 4,
+          fontSize: 8.5,
+          color: [74, 79, 73],
+        });
+      }
+      if (cycle.notes) {
+        addParagraph(`Observações: ${cycle.notes}`, {
+          indent: 4,
+          fontSize: 8.5,
+          color: [74, 79, 73],
+        });
+      }
+      y += 0.8;
+    }
+  }
+
+  // --- 11. REGISTROS ESPECIALIZADOS RELEVANTES (respeitando módulo ativo) ---
+  const specializedList = (bundle.specializedRecords ?? []).filter((r) => {
+    if (r.deleted_at) return false;
+    if (!enabledSet) return true;
+    return enabledSet.has(r.module_key);
+  });
+  if (sections.specializedRecords !== false && specializedList.length > 0) {
+    const moduleLabels: Record<string, string> = {
+      saude_mulher: 'Saúde da Mulher',
+      saude_homem: 'Saúde do Homem',
+      saude_infantil: 'Saúde da Criança',
+      saude_idoso: 'Saúde do Idoso',
+    };
+    addSectionHeader(
+      `11. Acompanhamento Especializado (${Math.min(specializedList.length, 10)})`
+    );
+    for (const rec of specializedList.slice(0, 10)) {
+      const recDate = formatDateBr(rec.recorded_at) ?? rec.recorded_at;
+      const modName = moduleLabels[rec.module_key] ?? rec.module_key;
+      addParagraph(`- ${rec.title} (${modName} - ${recDate})`, {
+        bold: true,
+        indent: 1,
+      });
+      const extras = [
+        rec.value_primary ? `Detalhe: ${rec.value_primary}` : null,
+        rec.notes ? `Observações: ${rec.notes}` : null,
+      ].filter(Boolean);
+      if (extras.length > 0) {
+        addParagraph(extras.join(' | '), {
+          indent: 4,
+          fontSize: 8.5,
+          color: [74, 79, 73],
+        });
+      }
+      y += 0.8;
     }
   }
 

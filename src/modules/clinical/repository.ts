@@ -10,6 +10,9 @@ import { medicationsRepository } from '../medications/repository';
 import { getLocalTodayIsoDate } from '../medications/types';
 import { physicalRepository } from '../physical/repository';
 import { profilesRepository } from '../profile/repository';
+import { documentsRepository } from './documentsRepository';
+import { menstrualRepository } from '../specialized/menstrualRepository';
+import { specializedRepository } from '../specialized/specializedRepository';
 import {
   CONDITION_STATUS_META,
   type AllergyCategory,
@@ -1545,6 +1548,8 @@ export const clinicalRepository = {
     const [
       identification,
       weights,
+      bloodPressures,
+      heartRates,
       conditions,
       medicalHistory,
       allergies,
@@ -1556,9 +1561,16 @@ export const clinicalRepository = {
       exams,
       journalEntries,
       clinicalNotes,
+      vaccines,
+      healthPlans,
+      menstrualCycles,
+      specializedRecords,
+      modulePrefs,
     ] = await Promise.all([
       this.getIdentification(activeProfileId),
       physicalRepository.listWeights(activeProfileId),
+      physicalRepository.listBloodPressures(activeProfileId),
+      physicalRepository.listHeartRates(activeProfileId),
       this.listConditions(activeProfileId, { includeArchived: true }),
       this.listMedicalHistory(activeProfileId),
       this.listAllergies(activeProfileId),
@@ -1572,6 +1584,11 @@ export const clinicalRepository = {
       examsRepository.listExams(activeProfileId),
       journalRepository.listEntries(activeProfileId),
       this.listClinicalNotes(activeProfileId),
+      documentsRepository.listVaccines(activeProfileId),
+      documentsRepository.listHealthPlans(activeProfileId),
+      menstrualRepository.listCycles(activeProfileId),
+      specializedRepository.listAllRecordsForProfile(activeProfileId),
+      profilesRepository.listModulesForProfile(activeProfileId),
     ]);
 
     const timestamps: string[] = [];
@@ -1581,6 +1598,8 @@ export const clinicalRepository = {
     for (const a of allergies) timestamps.push(a.updated_at);
     for (const f of familyHistory) timestamps.push(f.updated_at);
     for (const n of clinicalNotes) timestamps.push(n.updated_at);
+    for (const v of vaccines) timestamps.push(v.updated_at);
+    for (const p of healthPlans) timestamps.push(p.updated_at);
 
     timestamps.sort((a, b) => new Date(b).getTime() - new Date(a).getTime());
 
@@ -1590,6 +1609,8 @@ export const clinicalRepository = {
       relationshipLabel: profileMeta?.relationship_label ?? null,
       identification,
       latestWeight: weights[0] ?? null,
+      latestBloodPressure: bloodPressures[0] ?? null,
+      latestHeartRate: heartRates[0] ?? null,
       conditions,
       medicalHistory,
       allergies,
@@ -1601,6 +1622,13 @@ export const clinicalRepository = {
       exams,
       journalEntries,
       clinicalNotes,
+      vaccines,
+      healthPlans,
+      menstrualCycles,
+      specializedRecords,
+      enabledModuleKeys: modulePrefs
+        .filter((m) => m.enabled)
+        .map((m) => m.module_key),
       lastUpdatedAt: timestamps[0] ?? null,
     };
   },

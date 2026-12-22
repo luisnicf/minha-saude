@@ -59,11 +59,11 @@ export function StepSecurity({
     setInfoMsg(null);
 
     if (!isValidSixDigitPin(pin)) {
-      setErrorMsg('Informe exatamente 6 dígitos numéricos para o PIN.');
+      setErrorMsg('Informe exatamente 6 dígitos numéricos para a senha.');
       return;
     }
     if (pin !== confirmPin) {
-      setErrorMsg('Os dois PINs não coincidem. Verifique e tente novamente.');
+      setErrorMsg('As duas senhas não coincidem. Verifique e tente novamente.');
       return;
     }
 
@@ -73,13 +73,13 @@ export function StepSecurity({
       setPin('');
       setConfirmPin('');
       setInfoMsg(
-        'PIN configurado com sucesso. Você já pode concluir o cadastro.'
+        'Senha configurada com sucesso. Você já pode concluir o cadastro.'
       );
     } catch (error) {
       setErrorMsg(
         error instanceof Error
           ? error.message
-          : 'Não foi possível salvar o PIN de segurança.'
+          : 'Não foi possível salvar a senha de segurança.'
       );
     } finally {
       setSavingPin(false);
@@ -106,7 +106,7 @@ export function StepSecurity({
     setErrorMsg(null);
     if (!settings.hasPin) {
       setErrorMsg(
-        'Salve seu PIN de 6 dígitos obrigatório antes de concluir o cadastro.'
+        'Salve sua senha de 6 dígitos obrigatória antes de concluir o cadastro.'
       );
       return;
     }
@@ -137,7 +137,7 @@ export function StepSecurity({
         </div>
         <h1 className="font-display text-xl leading-snug font-semibold tracking-tight text-[#083D2D]">
           {pinOnlyMode
-            ? 'Proteja seu prontuário com PIN'
+            ? 'Proteja seu prontuário com senha'
             : 'Etapa 3: Segurança do prontuário'}
         </h1>
       </section>
@@ -154,10 +154,10 @@ export function StepSecurity({
           </h2>
         </div>
         <p className="text-sm leading-relaxed text-[#4A5C55]">
-          100% offline e local. Protegidos com PIN e recuperáveis via backup.
+          100% offline e local. Protegidos com senha e recuperáveis via backup.
         </p>
         <p className="text-[11px] leading-relaxed text-[#6E7F78]">
-          O PIN é protegido com hash PBKDF2-SHA256 e bloqueio progressivo contra
+          A senha é protegida com hash PBKDF2-SHA256 e bloqueio progressivo contra
           tentativas incorretas, sem armazenamento em nuvem.
         </p>
       </OnboardingGlassCard>

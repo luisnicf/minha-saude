@@ -2,6 +2,7 @@ import { db } from '../../core/database/connection';
 import { generateId, nowIso } from '../../shared/utils/id';
 import { getMoodMeta, type MoodLevel } from '../mood/types';
 import { profilesRepository } from '../profile/repository';
+import { assertRecordOwnedByProfile } from '../../shared/utils/profileScope';
 import type { JournalEntry } from './types';
 
 interface RawJournalRow {
@@ -63,15 +64,16 @@ export const journalRepository = {
     return rows.map(mapRow);
   },
 
-  async getById(id: string): Promise<JournalEntry | null> {
+  async getById(id: string, profileId?: string): Promise<JournalEntry | null> {
+    const activeProfileId = await resolveProfileId(profileId);
     const rows = await db.query<RawJournalRow>(
       `SELECT
         j.*,
         m.mood AS mood_value
       FROM journal_entries j
       LEFT JOIN mood_entries m ON j.mood_entry_id = m.id AND m.deleted_at IS NULL
-      WHERE j.id = ? AND j.deleted_at IS NULL;`,
-      [id]
+      WHERE j.id = ? AND j.profile_id = ? AND j.deleted_at IS NULL;`,
+      [id, activeProfileId]
     );
     return rows[0] ? mapRow(rows[0]) : null;
   },
@@ -129,8 +131,11 @@ export const journalRepository = {
       recorded_at: string;
       tags: string[];
       mood_entry_id?: string | null;
-    }
+    },
+    profileId?: string
   ): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('journal_entries', id, activeProfileId);
     const tagsJson = data.tags.length > 0 ? JSON.stringify(data.tags) : null;
     await db.run(
       `UPDATE journal_entries SET
@@ -140,7 +145,7 @@ export const journalRepository = {
         tags = ?,
         mood_entry_id = ?,
         updated_at = ?
-      WHERE id = ?;`,
+      WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;`,
       [
         data.title.trim(),
         data.content.trim(),
@@ -149,15 +154,18 @@ export const journalRepository = {
         data.mood_entry_id || null,
         nowIso(),
         id,
+        activeProfileId,
       ]
     );
   },
 
-  async delete(id: string): Promise<void> {
+  async delete(id: string, profileId?: string): Promise<void> {
+    const activeProfileId = await resolveProfileId(profileId);
+    await assertRecordOwnedByProfile('journal_entries', id, activeProfileId);
     const now = nowIso();
     await db.run(
-      'UPDATE journal_entries SET deleted_at = ?, updated_at = ? WHERE id = ?;',
-      [now, now, id]
+      'UPDATE journal_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND profile_id = ? AND deleted_at IS NULL;',
+      [now, now, id, activeProfileId]
     );
   },
 };
